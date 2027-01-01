@@ -1,0 +1,268 @@
+/// Native GPU Graphics Renderer built on Blood's `pkg/ui` triangle pipeline
+/// (`ui.engine.tri_solid` + `View.tris`).
+///
+/// Renders:
+/// - Dithered lunar eclipse ring + subtle studio edge scale ticks
+/// - Expanding acoustic crimson shockwave ripples on pluck
+/// - Multi-pass molten crimson & bone-white vibrating laser strings
+/// - 21-point articulated crimson hand skeletons with glowing bone/gold joints
+/// - Ember spark particles
+namespace blood_strings
+
+/// Pushes a thick screen-space quad segment (2 triangles) into `tris`.
+priv fn push_segment_quad(
+  mut tris: Vec<ui.engine.Tri>,
+  x1: f32,
+  y1: f32,
+  x2: f32,
+  y2: f32,
+  half_w: f32,
+  color: ui.Color,
+  alpha: f32,
+  z: u16,
+) {
+  let dx = x2 - x1
+  let dy = y2 - y1
+  let len = hypot_f32(dx, dy)
+  if len < 0.001 {
+    return
+  }
+  let nx = (0.0 - dy) / len * half_w
+  let ny = dx / len * half_w
+
+  let ax = x1 + nx
+  let ay = y1 + ny
+  let bx = x1 - nx
+  let by = y1 - ny
+  let cx = x2 - nx
+  let cy = y2 - ny
+  let dx2 = x2 + nx
+  let dy2 = y2 + ny
+
+  tris.push(ui.engine.tri_solid(ax, ay, bx, by, cx, cy, color, alpha, ui.engine.NO_CLIP, z))
+  tris.push(ui.engine.tri_solid(ax, ay, cx, cy, dx2, dy2, color, alpha, ui.engine.NO_CLIP, z))
+}
+
+/// Pushes a filled 8-sided disc (octagon, 8 triangles) into `tris`.
+priv fn push_disc(
+  mut tris: Vec<ui.engine.Tri>,
+  cx: f32,
+  cy: f32,
+  radius: f32,
+  color: ui.Color,
+  alpha: f32,
+  z: u16,
+) {
+  let sides: u64 = 8
+  for i in 0..sides {
+    let a0 = (i.to_f32() / sides.to_f32()) * 2.0 * PI_F32
+    let a1 = ((i + 1).to_f32() / sides.to_f32()) * 2.0 * PI_F32
+    let x0 = cx + std.f32.cos(a0) * radius
+    let y0 = cy + std.f32.sin(a0) * radius
+    let x1 = cx + std.f32.cos(a1) * radius
+    let y1 = cy + std.f32.sin(a1) * radius
+    tris.push(ui.engine.tri_solid(cx, cy, x0, y0, x1, y1, color, alpha, ui.engine.NO_CLIP, z))
+  }
+}
+
+/// Pushes a stroked circular ring (24 segments) for acoustic shockwave ripples.
+priv fn push_ring(
+  mut tris: Vec<ui.engine.Tri>,
+  cx: f32,
+  cy: f32,
+  radius: f32,
+  half_w: f32,
+  color: ui.Color,
+  alpha: f32,
+  z: u16,
+) {
+  let segs: u64 = 24
+  for i in 0..segs {
+    let a0 = (i.to_f32() / segs.to_f32()) * 2.0 * PI_F32
+    let a1 = ((i + 1).to_f32() / segs.to_f32()) * 2.0 * PI_F32
+    let x0 = cx + std.f32.cos(a0) * radius
+    let y0 = cy + std.f32.sin(a0) * radius
+    let x1 = cx + std.f32.cos(a1) * radius
+    let y1 = cy + std.f32.sin(a1) * radius
+    push_segment_quad(mut tris, x0, y0, x1, y1, half_w, color, alpha, z)
+  }
+}
+
+/// Pushes Blood's signature dithered lunar eclipse ring + whisper-thin studio pitch ticks.
+pub fn push_stage_backdrop(
+  mut tris: Vec<ui.engine.Tri>,
+  w: f32,
+  h: f32,
+  p: BloodPalette,
+) {
+  let cx = w * 0.5
+  let cy = h * 0.47
+  let min_dim = if w < h { w } else { h }
+  let r_eclipse = min_dim * 0.34
+
+  // Concentric lunar eclipse aura rings
+  push_ring(mut tris, cx, cy, r_eclipse, 2.2, p.crimson, 0.14, 0)
+  push_ring(mut tris, cx, cy, r_eclipse * 0.86, 1.0, p.bone, 0.05, 0)
+
+  // Whisper-thin studio edge scale ticks
+  for i in 1..8u64 {
+    let y = h * (i.to_f32() / 8.0)
+    push_segment_quad(mut tris, 16.0, y, 24.0, y, 0.65, p.bone, 0.09, 1)
+    push_segment_quad(mut tris, w - 24.0, y, w - 16.0, y, 0.65, p.bone, 0.09, 1)
+  }
+}
+
+/// Pushes expanding crimson acoustic ripples radiating from plucked points.
+pub fn push_ripples(
+  mut tris: Vec<ui.engine.Tri>,
+  ripples: Vec<AcousticRipple>,
+  p: BloodPalette,
+) {
+  for rp in ripples {
+    if rp.life > 0.02 {
+      push_ring(mut tris, rp.x, rp.y, rp.radius, 0.85, p.crimson_bright, rp.life * 0.30, 3)
+    }
+  }
+}
+
+/// Tessellates one glowing vibrating Blood string into 3 layered GPU triangle ribbons:
+/// 1. Wide arterial crimson bloom aura
+/// 2. Molten scarlet-to-champagne inner sheath
+/// 3. Incandescent bone-white filament core + sculpted endpoint anchor nodes
+pub fn push_glowing_string(
+  mut tris: Vec<ui.engine.Tri>,
+  s: AirString,
+  w: f32,
+  h: f32,
+  p: BloodPalette,
+  is_draft: bool,
+  limit_blocked: bool,
+) {
+  let px1 = s.p1.x * w
+  let py1 = s.p1.y * h
+  let px2 = s.p2.x * w
+  let py2 = s.p2.y * h
+  let dx = px2 - px1
+  let dy = py2 - py1
+  let len = hypot_f32(dx, dy)
+  if len < 2.0 {
+    return
+  }
+  let nx = (0.0 - dy) / len
+  let ny = dx / len
+
+  let segments: u64 = 24
+  let aura_col = if limit_blocked { p.crimson_deep } else { string_aura_color(p, s.pitch_t) }
+  let sheath_col = if limit_blocked { p.crimson } else { string_sheath_color(p, s.pitch_t) }
+  let core_col = if limit_blocked { p.crimson_bright } else { p.bone_bright }
+
+  let boost = 1.0 + s.flash * 0.85 + std.num.clamp(s.amp / 12.0, 0.0, 1.0) * 0.50
+  let aura_hw = (if is_draft { 7.0 } else { 9.5 }) * boost
+  let sheath_hw = if is_draft { 2.5 } else { 3.1 }
+  let core_hw = if is_draft { 1.0 } else { 1.3 }
+
+  let prev_x = px1
+  let prev_y = py1
+
+  for i in 1..=segments {
+    let u = i.to_f32() / segments.to_f32()
+    let disp = if is_draft { 0.0 } else { string_displacement(s, u) }
+    let cx = px1 + dx * u + nx * disp
+    let cy = py1 + dy * u + ny * disp
+
+    push_segment_quad(mut tris, prev_x, prev_y, cx, cy, aura_hw, aura_col, 0.26 + s.flash * 0.24, 4)
+    push_segment_quad(mut tris, prev_x, prev_y, cx, cy, sheath_hw, sheath_col, if is_draft { 0.68 } else { 0.88 }, 5)
+    if !is_draft || (i % 2 == 1) {
+      push_segment_quad(mut tris, prev_x, prev_y, cx, cy, core_hw, core_col, 0.98, 6)
+    }
+
+    prev_x = cx
+    prev_y = cy
+  }
+
+  push_disc(mut tris, px1, py1, 7.5, aura_col, 0.42, 7)
+  push_disc(mut tris, px1, py1, 3.8, core_col, 1.0, 8)
+  push_disc(mut tris, px2, py2, 7.5, aura_col, 0.42, 7)
+  push_disc(mut tris, px2, py2, 3.8, core_col, 1.0, 8)
+}
+
+/// Renders a 21-point hand skeleton in arterial crimson + bone/parchment-gold joints.
+pub fn push_hand_skeleton(
+  mut tris: Vec<ui.engine.Tri>,
+  hand: TrackedHand,
+  w: f32,
+  h: f32,
+  p: BloodPalette,
+) {
+  if !hand.active {
+    return
+  }
+
+  for bone in HAND_BONES {
+    let a = hand.lm[bone[0]]
+    let b = hand.lm[bone[1]]
+    push_segment_quad(mut tris, a.x * w, a.y * h, b.x * w, b.y * h, 1.35, p.crimson_bright, 0.92, 10)
+  }
+
+  for i in 0..21u64 {
+    let pt = hand.lm[i]
+    let x = pt.x * w
+    let y = pt.y * h
+    let is_tip = i == 4 || i == 8 || i == 12 || i == 16 || i == 20
+    let r = if is_tip { 4.3 } else { 3.1 }
+    push_disc(mut tris, x, y, r + 1.3, p.void_bg, 0.85, 11)
+    push_disc(mut tris, x, y, r, if is_tip { p.bone_bright } else { p.gold }, 0.96, 12)
+  }
+
+  if is_two_hand_creator(hand.pose) {
+    let ax = hand.pose.anchor.x * w
+    let ay = hand.pose.anchor.y * h
+    push_disc(mut tris, ax, ay, 11.0, p.crimson, 0.34, 13)
+    push_disc(mut tris, ax, ay, 5.0, p.bone_bright, 0.95, 14)
+  }
+}
+
+/// Renders glowing crimson & bone-white spark embers emitted on creation and strumming.
+pub fn push_sparks(mut tris: Vec<ui.engine.Tri>, sparks: Vec<EmberSpark>, p: BloodPalette) {
+  for sp in sparks {
+    let col = if sp.is_crimson { p.crimson_bright } else { p.bone_bright }
+    let r = sp.size * sp.life
+    if r > 0.35 {
+      push_disc(mut tris, sp.x, sp.y, r, col, sp.life * 0.92, 15)
+    }
+  }
+}
+
+/// Builds the complete GPU triangle buffer for the full-bleed Blood Strings studio stage.
+pub fn build_stage_mesh(
+  strings: Vec<AirString>,
+  draft: Option<AirString>,
+  hands: [TrackedHand; 2],
+  sparks: Vec<EmberSpark>,
+  ripples: Vec<AcousticRipple>,
+  show_skeleton: bool,
+  w: f32,
+  h: f32,
+  p: BloodPalette,
+) -> Vec<ui.engine.Tri> {
+  let tris = Vec.with_capacity<ui.engine.Tri>(2400)
+  push_stage_backdrop(mut tris, w, h, p)
+  push_ripples(mut tris, ripples, p)
+
+  for s in strings {
+    push_glowing_string(mut tris, s, w, h, p, false, false)
+  }
+
+  if draft is .Some(d) {
+    let blocked = strings.len() >= MAX_STRINGS
+    push_glowing_string(mut tris, d, w, h, p, true, blocked)
+  }
+
+  if show_skeleton {
+    push_hand_skeleton(mut tris, hands[0], w, h, p)
+    push_hand_skeleton(mut tris, hands[1], w, h, p)
+  }
+
+  push_sparks(mut tris, sparks, p)
+  tris
+}

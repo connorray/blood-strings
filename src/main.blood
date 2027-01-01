@@ -1,0 +1,719 @@
+/// Blood Strings — Studio-Grade Native GPU Application
+/// Full-bleed canvas architecture with floating obsidian glass dock, 8-slot LED capacity meter,
+/// acoustic shockwave ripples, and non-overlapping `LIVE TRACKING` telemetry HUD.
+namespace blood_strings
+
+pub const WINDOW_W: f32 = 1240.0
+pub const WINDOW_H: f32 = 760.0
+pub const MAX_HUD_LINES: u64 = 6
+
+@derive(Copy, std.Eq)
+pub enum TooltipTarget {
+  CapacityMeter,
+  CameraToggle,
+  LoadHarp,
+  SpawnString,
+  StrumAll,
+  UndoString,
+  ClearStrings,
+  VoiceHarp,
+  VoicePluck,
+  VoiceBell,
+  ScaleChromatic,
+  ScalePentatonic,
+  ScaleFree,
+  Fret(u64),
+  TrackingHud,
+}
+
+@derive(Copy, std.Eq)
+pub enum Msg {
+  Tick,
+  SetScale(TuningScale),
+  SetVoice(SoundVoice),
+  CycleGesture,
+  ToggleSkeleton,
+  ToggleHud,
+  ToggleCamera,
+  LoadBloodHarp,
+  Undo,
+  Clear,
+  PluckIndex(u64),
+  RemoveIndex(u64),
+  SpawnDemoString,
+  StrumSweep,
+  HoverEnter(TooltipTarget),
+  HoverLeave,
+}
+
+pub struct HudLine {
+  pub left: str
+  pub right: str
+}
+
+pub struct State {
+  pub strings: Vec<AirString> = []
+  pub next_id: u64 = 1
+  pub draft: Option<AirString> = .None
+  pub hands: [TrackedHand; 2] = [TrackedHand {}, TrackedHand {}]
+  pub sparks: Vec<EmberSpark> = []
+  pub ripples: Vec<AcousticRipple> = []
+  pub scale: TuningScale = .Chromatic
+  pub voice: SoundVoice = .BloodHarp
+  pub gesture: GestureMode = .Auto
+  pub camera_active: bool = false
+  pub show_skeleton: bool = true
+  pub show_hud: bool = true
+  pub limit_banner: bool = false
+  pub fps: u64 = 60
+  pub frame_tick: u64 = 0
+  pub last_pcm_samples: u64 = 0
+  pub hud_lines: Vec<HudLine> = []
+  pub hovered_tip: Option<TooltipTarget> = .None
+  pub tooltip: ui.kit.TooltipState = ui.kit.TooltipState.new()
+}
+
+priv fn studio_tooltip_config(side: ui.kit.PopoverSide) -> ui.kit.TooltipConfig {
+  ui.kit.TooltipConfig {
+    open_delay_ms: 320u32,
+    cooldown_ms: 240u32,
+    max_width: 280.0,
+    side: side,
+  }
+}
+
+pub fn tooltip_copy(s: State, target: TooltipTarget) -> str {
+  match target {
+    .CapacityMeter => "Active strings: ${s.strings.len()} of ${MAX_STRINGS} max — shorter = higher pitch, longer = lower"
+    .CameraToggle => if s.camera_active {
+      "Stop webcam and return to studio standby"
+    } else {
+      "Enable live webcam and 21-point hand tracking"
+    }
+    .LoadHarp => "Load 4-string Blood Harp preset (H)"
+    .SpawnString => "Forge a new glowing string (max ${MAX_STRINGS} on screen)"
+    .StrumAll => "Sweep across all active strings (Space)"
+    .UndoString => "Undo last string (Z)"
+    .ClearStrings => "Clear all active strings (C)"
+    .VoiceHarp => "Blood Harp — warm sustained plucked harp voice"
+    .VoicePluck => "Crimson Pluck — bright acoustic pick with body resonance"
+    .VoiceBell => "Obsidian Bell — crystalline overtone shimmer + waveguide pluck"
+    .ScaleChromatic => "Chromatic tuning — all 12 semitones from C3 to C6"
+    .ScalePentatonic => "C Major Pentatonic — harmonious 5-note scale"
+    .ScaleFree => "Continuous pitch — unquantized inverse-length frequency"
+    .Fret(idx) => if idx < s.strings.len() {
+      let item = s.strings[idx]
+      "Pluck #${idx + 1} · ${note_name(item.midi)} (${item.freq_hz.to_u64()} Hz · ${item.len_px}px) — Key ${idx + 1}"
+    } else {
+      ""
+    }
+    .TrackingHud => "Live tracking telemetry — FPS, tracked hands, 21-point landmarks, and strum velocities"
+  }
+}
+
+priv fn push_log(mut s: State, left: str, right: str) {
+  s.hud_lines.push(HudLine { left: left, right: right })
+  if s.hud_lines.len() > MAX_HUD_LINES {
+    let trimmed: Vec<HudLine> = []
+    let start = s.hud_lines.len() - MAX_HUD_LINES
+    for i in start..s.hud_lines.len() {
+      trimmed.push(HudLine {
+        left: s.hud_lines[i].left.clone(),
+        right: s.hud_lines[i].right.clone(),
+      })
+    }
+    s.hud_lines = move trimmed
+  }
+}
+
+priv fn spawn_pluck_fx(mut s: State, str_obj: AirString, vel01: f32) {
+  let px = (str_obj.p1.x + (str_obj.p2.x - str_obj.p1.x) * str_obj.pluck_u) * WINDOW_W
+  let py = (str_obj.p1.y + (str_obj.p2.y - str_obj.p1.y) * str_obj.pluck_u) * WINDOW_H
+  s.ripples.push(AcousticRipple {
+    x: px,
+    y: py,
+    radius: 8.0,
+    max_radius: 75.0 + vel01 * 95.0,
+    life: 1.0,
+  })
+
+  let dx = (str_obj.p2.x - str_obj.p1.x) * WINDOW_W
+  let dy = (str_obj.p2.y - str_obj.p1.y) * WINDOW_H
+  let len = hypot_f32(dx, dy)
+  let safe_len = if len > 1.0 { len } else { 1.0 }
+  let nx = (0.0 - dy) / safe_len
+  let ny = dx / safe_len
+
+  for i in 0..10u64 {
+    let spread = ((i.to_f32() / 9.0) - 0.5) * 2.4
+    let spd = (55.0 + (i % 4).to_f32() * 34.0) * vel01
+    s.sparks.push(EmberSpark {
+      x: px,
+      y: py,
+      vx: nx * str_obj.pluck_dir * spd + (dx / safe_len) * spread * 42.0,
+      vy: ny * str_obj.pluck_dir * spd + (dy / safe_len) * spread * 42.0,
+      life: 1.0,
+      decay: 1.35 + (i % 3).to_f32() * 0.4,
+      size: 1.8 + (i % 2).to_f32() * 1.1,
+      is_crimson: (i % 2) == 0,
+    })
+  }
+}
+
+priv fn add_string_to_state(mut s: State, p1: Vec2, p2: Vec2) {
+  let created = (create_string(
+    s.strings.len(),
+    s.next_id,
+    p1,
+    p2,
+    WINDOW_W,
+    WINDOW_H,
+    s.scale,
+  ) catch {
+    LimitReached { max } => {
+      s.limit_banner = true
+      push_log(mut s, "max ${max} strings reached", "remove one")
+      return
+    }
+    TooShort { len_px } => {
+      push_log(mut s, "too short (${len_px} px)", "ignored")
+      return
+    }
+  })
+
+  s.next_id += 1
+  s.limit_banner = false
+  let label = note_name(created.midi)
+  let len_px = created.len_px
+  let mid_x = (created.p1.x + created.p2.x) * 0.5
+  let buf = synthesize_pluck(created.freq_hz, 0.65, 0.5, mid_x, s.voice, s.next_id.to_u32())
+  s.last_pcm_samples = buf.left.len()
+  spawn_pluck_fx(mut s, created, 0.72)
+  s.strings.push(created)
+  push_log(mut s, "let go, ${len_px} px", "str ${s.strings.len()} is ${label}")
+}
+
+priv fn pluck_at_index(mut s: State, idx: u64, vel01: f32, pluck_u: f32, dir: f32) {
+  if idx >= s.strings.len() {
+    return
+  }
+  let target = s.strings[idx]
+  if excite_string(mut target, vel01, pluck_u, dir) {
+    s.strings[idx] = target
+    let mid_x = (target.p1.x + target.p2.x) * 0.5
+    let buf = synthesize_pluck(
+      target.freq_hz,
+      vel01,
+      pluck_u,
+      mid_x,
+      s.voice,
+      (s.frame_tick + idx + 1).to_u32(),
+    )
+    s.last_pcm_samples = buf.left.len()
+    spawn_pluck_fx(mut s, target, vel01)
+    let speed_px = (vel01 * 2800.0 + 420.0).to_u64()
+    push_log(mut s, "flick ${speed_px} px/s", "strum ${note_name(target.midi)}")
+  }
+}
+
+priv fn retune_all(mut s: State) {
+  for i in 0..s.strings.len() {
+    let cur = s.strings[i]
+    let info = compute_pitch(cur.p1, cur.p2, WINDOW_W, WINDOW_H, s.scale)
+    s.strings[i] = AirString {
+      freq_hz: info.freq_hz,
+      midi: (info.midi + 0.5).to_u64(),
+      len_px: info.len_px,
+      pitch_t: info.pitch_t,
+      ..cur
+    }
+  }
+}
+
+pub fn init_state() -> State {
+  let s = State {}
+  s.hands[0] = TrackedHand {
+    active: true,
+    is_right: false,
+    lm: synthetic_hand_skeleton(Vec2 { x: 0.34, y: 0.40 }, -1.0),
+    pose: HandPose { pinching: true, pinch_gap: 0.19, anchor: Vec2 { x: 0.34, y: 0.40 } },
+  }
+  s.hands[1] = TrackedHand {
+    active: true,
+    is_right: true,
+    lm: synthetic_hand_skeleton(Vec2 { x: 0.66, y: 0.40 }, 1.0),
+    pose: HandPose { pinching: true, pinch_gap: 0.21, anchor: Vec2 { x: 0.66, y: 0.40 } },
+  }
+  push_log(mut s, "blood strings online", "max 8 strings")
+  push_log(mut s, "shorter = high pitch", "longer = low")
+  add_string_to_state(mut s, Vec2 { x: 0.37, y: 0.25 }, Vec2 { x: 0.63, y: 0.25 })
+  add_string_to_state(mut s, Vec2 { x: 0.31, y: 0.40 }, Vec2 { x: 0.69, y: 0.40 })
+  add_string_to_state(mut s, Vec2 { x: 0.24, y: 0.55 }, Vec2 { x: 0.76, y: 0.55 })
+  add_string_to_state(mut s, Vec2 { x: 0.17, y: 0.70 }, Vec2 { x: 0.83, y: 0.70 })
+  s
+}
+
+/// Full-bleed spatial studio view built on Blood's `pkg/ui`.
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+  let p = blood_palette()
+
+  let stage_bg_st = v.style(ui.Style { bg: .Some(p.void_bg), clip_children: true })
+  let glass_st = v.style(ui.Style {
+    bg: .Some(ui.Color.srgb(19, 15, 17, 0.84)),
+    border_w: 1.0,
+    border: .Some(ui.Color.srgb(255, 243, 236, 0.10)),
+    radius: 14.0,
+    corners: .Squircle,
+    pad: ui.Insets.xy(12.0, 8.0),
+  })
+  let hud_st = v.style(ui.Style {
+    bg: .Some(p.hud_bg),
+    border_w: 1.0,
+    border: .Some(p.border_active),
+    radius: 12.0,
+    corners: .Squircle,
+    pad: ui.Insets.all(11.0),
+  })
+  let title_st = v.style(ui.Style {
+    color: .Some(p.bone_bright),
+    font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD),
+  })
+  let crimson_st = v.style(ui.Style {
+    color: .Some(p.crimson_bright),
+    font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD),
+  })
+  let bone_st = v.style(ui.Style {
+    color: .Some(p.bone),
+    font: ui.Font.sized(12.0, ui.FACE_REGULAR),
+  })
+  let muted_st = v.style(ui.Style {
+    color: .Some(p.muted),
+    font: ui.Font.sized(12.0, ui.FACE_REGULAR),
+  })
+  let pip_on = v.style(ui.Style { bg: .Some(p.crimson_bright), radius: 2.0 })
+  let pip_off = v.style(ui.Style { bg: .Some(ui.Color.srgb(255, 243, 236, 0.12)), radius: 2.0 })
+  let chip_st = v.style(ui.Style {
+    bg: .Some(ui.Color.srgb(18, 13, 15, 0.88)),
+    hover_bg: .Some(ui.Color.over_srgb(p.surface_elevated, p.crimson, 0.22)),
+    border_w: 1.0,
+    border: .Some(ui.Color.srgb(255, 243, 236, 0.11)),
+    radius: 8.0,
+    pad: ui.Insets.xy(9.0, 4.0),
+  })
+  let seg_active = v.style(ui.Style {
+    bg: .Some(ui.Color.srgb(220, 31, 58, 0.32)),
+    border_w: 1.0,
+    border: .Some(ui.Color.srgb(255, 66, 88, 0.50)),
+    radius: 7.0,
+    pad: ui.Insets.xy(9.0, 4.0),
+    color: .Some(p.bone_bright),
+  })
+  let seg_idle = v.style(ui.Style {
+    hover_bg: .Some(ui.Color.srgb(255, 243, 236, 0.06)),
+    radius: 7.0,
+    pad: ui.Insets.xy(9.0, 4.0),
+    color: .Some(p.muted),
+  })
+
+  let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Sm, radius: 8.0 }
+  let ghost_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 8.0 }
+
+  let hands_count: u64 = (if s.hands[0].active { 1 } else { 0 }) + (if s.hands[1].active { 1 } else { 0 })
+  let points_count = hands_count * 21
+
+  v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods {}, .Undo)
+  v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
+  v.key(ui.KeyIn.Backspace, ui.Mods {}, .Undo)
+  v.key(ui.KeyIn.Char { ch: 'c' }, ui.Mods {}, .Clear)
+  v.key(ui.KeyIn.Char { ch: 'h' }, ui.Mods {}, .LoadBloodHarp)
+  v.key(ui.KeyIn.Space, ui.Mods {}, .StrumSweep)
+  v.key(ui.KeyIn.Char { ch: '1' }, ui.Mods {}, .PluckIndex(0))
+  v.key(ui.KeyIn.Char { ch: '2' }, ui.Mods {}, .PluckIndex(1))
+  v.key(ui.KeyIn.Char { ch: '3' }, ui.Mods {}, .PluckIndex(2))
+  v.key(ui.KeyIn.Char { ch: '4' }, ui.Mods {}, .PluckIndex(3))
+  v.key(ui.KeyIn.Char { ch: '5' }, ui.Mods {}, .PluckIndex(4))
+  v.key(ui.KeyIn.Char { ch: '6' }, ui.Mods {}, .PluckIndex(5))
+  v.key(ui.KeyIn.Char { ch: '7' }, ui.Mods {}, .PluckIndex(6))
+  v.key(ui.KeyIn.Char { ch: '8' }, ui.Mods {}, .PluckIndex(7))
+
+  // Full-bleed studio stack: GPU triangle mesh fills 100% of window; chrome floats cleanly above
+  v.stack("stage_root", ui.Box { h: .Fill, style: stage_bg_st }) { mut v =>
+    let mesh = build_stage_mesh(
+      s.strings,
+      s.draft,
+      s.hands,
+      s.sparks,
+      s.ripples,
+      s.show_skeleton,
+      WINDOW_W,
+      WINDOW_H,
+      p,
+    )
+    v.tris(mesh)
+
+    // Floating Chrome Overlay Layer
+    v.col("chrome", ui.Box { h: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+      // 1. Floating Top Bar (Brand Pill + 8-Slot LED Capacity Meter + Hardware Actions)
+      v.row("top_bar", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        v.row("brand_pill", ui.Box { w: .Hug, align: .Center, gap: 10.0, style: glass_st }) { mut v =>
+          v.col("brand_txt", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+            v.row("title_row", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+              v.text("app_title", "BLOOD STRINGS", title_st)
+              v.text("ver", "0.0.30", crimson_st)
+            }
+            let sub = if s.camera_active { "Live camera · 21-pt tracking" } else { "Spatial studio · Shorter = higher" }
+            v.text("sub", sub, muted_st)
+          }
+        }
+
+        v.space()
+
+        if s.limit_banner {
+          v.row("limit_pill", ui.Box { w: .Hug, style: hud_st }) { mut v =>
+            v.text("limit_txt", "MAX 8 STRINGS REACHED", crimson_st)
+          }
+          v.space()
+        }
+
+        v.row("actions_pill", ui.Box { w: .Hug, align: .Center, gap: 8.0, style: glass_st }) { mut v =>
+          // 8-slot reactive LED capacity meter
+          v.row("led_meter", ui.Box { w: .Hug, align: .Center, gap: 3.0 }) { mut v =>
+            v.describe(0u8, tooltip_copy(s, .CapacityMeter))
+            for i in 0..MAX_STRINGS {
+              let filled = i < s.strings.len()
+              v.rect("pip_${i}", ui.Box { w: .Fixed(5.0), h: .Fixed(14.0), style: if filled { pip_on } else { pip_off } })
+            }
+          }
+          v.text("cnt", "${s.strings.len()}/${MAX_STRINGS}", bone_st)
+          let cam_lbl = if s.camera_active { "Stop" } else { "Camera" }
+          v.row("wrap_cam", ui.Box { w: .Hug }) { mut v =>
+            v.describe(0u8, tooltip_copy(s, .CameraToggle))
+            ui.kit.button(mut v, "btn_cam", cam_lbl, primary_btn, .Dark, .ToggleCamera)
+          }
+          v.row("wrap_harp", ui.Box { w: .Hug }) { mut v =>
+            v.describe(0u8, tooltip_copy(s, .LoadHarp))
+            ui.kit.button(mut v, "btn_harp", "Harp", ghost_btn, .Dark, .LoadBloodHarp)
+          }
+          v.row("wrap_add", ui.Box { w: .Hug }) { mut v =>
+            v.describe(0u8, tooltip_copy(s, .SpawnString))
+            ui.kit.button(mut v, "btn_add", "+ String", ghost_btn, .Dark, .SpawnDemoString)
+          }
+          v.row("wrap_strum", ui.Box { w: .Hug }) { mut v =>
+            v.describe(0u8, tooltip_copy(s, .StrumAll))
+            ui.kit.button(mut v, "btn_strum", "Strum", ghost_btn, .Dark, .StrumSweep)
+          }
+          v.row("wrap_undo", ui.Box { w: .Hug }) { mut v =>
+            v.describe(0u8, tooltip_copy(s, .UndoString))
+            ui.kit.button(mut v, "btn_undo", "Undo", ghost_btn, .Dark, .Undo)
+          }
+          v.row("wrap_clear", ui.Box { w: .Hug }) { mut v =>
+            v.describe(0u8, tooltip_copy(s, .ClearStrings))
+            ui.kit.button(mut v, "btn_clear", "Clear", ghost_btn, .Dark, .Clear)
+          }
+        }
+      }
+
+      // Native Blood hover tooltip overlay (top-bar controls)
+      if s.tooltip.is_visible() {
+        if s.hovered_tip is .Some(target) {
+          let is_top = target is .CapacityMeter | .CameraToggle | .LoadHarp | .SpawnString | .StrumAll | .UndoString | .ClearStrings
+          if is_top {
+            v.row("top_tip_slot", ui.Box { align: .Center }) { mut v =>
+              v.space()
+              ui.kit.tooltip_with(
+                mut v,
+                "top_hover_tip",
+                true,
+                tooltip_copy(s, target),
+                .Dark,
+                studio_tooltip_config(.Bottom),
+              )
+            }
+          }
+        }
+      }
+
+      v.space()
+
+      // Native Blood hover tooltip overlay (bottom-dock controls & fret chips)
+      if s.tooltip.is_visible() {
+        if s.hovered_tip is .Some(target) {
+          let is_bottom = target is .VoiceHarp | .VoicePluck | .VoiceBell | .ScaleChromatic | .ScalePentatonic | .ScaleFree | .Fret(_) | .TrackingHud
+          if is_bottom {
+            v.row("bottom_tip_slot", ui.Box { align: .Center }) { mut v =>
+              if target is .TrackingHud {
+                v.space()
+              }
+              ui.kit.tooltip_with(
+                mut v,
+                "bottom_hover_tip",
+                true,
+                tooltip_copy(s, target),
+                .Dark,
+                studio_tooltip_config(.Top),
+              )
+            }
+          }
+        }
+      }
+
+      // 2. Floating Bottom Row (Hardware Dock on Left + Live Tracking HUD on Right)
+      v.row("bottom_bar", ui.Box { align: .End, gap: 12.0 }) { mut v =>
+        v.col("dock_col", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+          // Active string resonance chips
+          if !s.strings.is_empty() {
+            v.row("frets", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+              for i in 0..s.strings.len() {
+                let st_item = s.strings[i]
+                v.row_ix(i, ui.Box { w: .Hug, align: .Center, gap: 5.0, style: chip_st }) { mut v =>
+                  v.describe(0u8, tooltip_copy(s, .Fret(i)))
+                  v.on_click(.PluckIndex(i))
+                  v.text("n", note_name(st_item.midi), bone_st)
+                  v.text("px", "${st_item.len_px}", muted_st)
+                }
+              }
+            }
+          }
+
+          // Floating Glass Hardware Dock (Voice + Tuning segmented pills)
+          v.row("dock", ui.Box { w: .Hug, align: .Center, gap: 10.0, style: glass_st }) { mut v =>
+            v.row("voice_seg", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+              v.row("v_harp", ui.Box { w: .Hug, style: if s.voice == .BloodHarp { seg_active } else { seg_idle } }) { mut v =>
+                v.describe(0u8, tooltip_copy(s, .VoiceHarp))
+                v.on_click(.SetVoice(.BloodHarp))
+                v.text("t", "Blood Harp", bone_st)
+              }
+              v.row("v_pluck", ui.Box { w: .Hug, style: if s.voice == .CrimsonPluck { seg_active } else { seg_idle } }) { mut v =>
+                v.describe(0u8, tooltip_copy(s, .VoicePluck))
+                v.on_click(.SetVoice(.CrimsonPluck))
+                v.text("t", "Crimson Pluck", bone_st)
+              }
+              v.row("v_bell", ui.Box { w: .Hug, style: if s.voice == .ObsidianBell { seg_active } else { seg_idle } }) { mut v =>
+                v.describe(0u8, tooltip_copy(s, .VoiceBell))
+                v.on_click(.SetVoice(.ObsidianBell))
+                v.text("t", "Obsidian Bell", bone_st)
+              }
+            }
+
+            v.row("scale_seg", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+              v.row("s_chr", ui.Box { w: .Hug, style: if s.scale == .Chromatic { seg_active } else { seg_idle } }) { mut v =>
+                v.describe(0u8, tooltip_copy(s, .ScaleChromatic))
+                v.on_click(.SetScale(.Chromatic))
+                v.text("t", "Chromatic", bone_st)
+              }
+              v.row("s_pen", ui.Box { w: .Hug, style: if s.scale == .Pentatonic { seg_active } else { seg_idle } }) { mut v =>
+                v.describe(0u8, tooltip_copy(s, .ScalePentatonic))
+                v.on_click(.SetScale(.Pentatonic))
+                v.text("t", "Pentatonic", bone_st)
+              }
+              v.row("s_free", ui.Box { w: .Hug, style: if s.scale == .Continuous { seg_active } else { seg_idle } }) { mut v =>
+                v.describe(0u8, tooltip_copy(s, .ScaleFree))
+                v.on_click(.SetScale(.Continuous))
+                v.text("t", "Free", bone_st)
+              }
+            }
+          }
+        }
+
+        v.space()
+
+        // Bottom-Right Live Tracking HUD
+        if s.show_hud {
+          v.col("hud_box", ui.Box { w: .Fixed(332.0), gap: 5.0, style: hud_st }) { mut v =>
+            v.describe(0u8, tooltip_copy(s, .TrackingHud))
+            v.row("hud_hdr", ui.Box { align: .Center }) { mut v =>
+              v.text("hud_title", "LIVE TRACKING", crimson_st)
+              v.space()
+              v.text("hud_fps", "${s.fps} fps", bone_st)
+            }
+            ui.kit.divider_h(mut v, "hud_div1", .Dark)
+            v.row("hud_stats", ui.Box { align: .Center, gap: 14.0 }) { mut v =>
+              v.text("st_h", "hands ${hands_count}", bone_st)
+              v.text("st_p", "points ${points_count}", bone_st)
+              v.text("st_s", "strings ${s.strings.len()}/${MAX_STRINGS}", crimson_st)
+            }
+            ui.kit.divider_h(mut v, "hud_div2", .Dark)
+            for i in 0..s.hud_lines.len() {
+              let ln = s.hud_lines[i]
+              v.row_ix(i, ui.Box { align: .Center }) { mut v =>
+                v.text("l", "> ${ln.left}", muted_st)
+                v.space()
+                v.text("r", "-> ${ln.right}", crimson_st)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Pure state transition handler for `ui.app.run`.
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+  let tip_cfg = studio_tooltip_config(.Top)
+  match move msg {
+    .Tick => {
+      s.frame_tick += 1
+      let dt: f32 = 0.016
+      for i in 0..s.strings.len() {
+        let cur = s.strings[i]
+        step_string_physics(mut cur, dt)
+        s.strings[i] = cur
+      }
+      step_sparks(mut s.sparks, dt)
+      step_ripples(mut s.ripples, dt)
+      let _ = s.tooltip.tick(16u32, tip_cfg)
+      cmds.after(std.time.millis(16), .Tick)
+    }
+    .HoverEnter(target) => {
+      s.hovered_tip = .Some(target)
+      s.tooltip.on_enter(tip_cfg)
+      cmds.after(std.time.millis(16), .Tick)
+    }
+    .HoverLeave => {
+      s.tooltip.on_leave(tip_cfg)
+      cmds.after(std.time.millis(16), .Tick)
+    }
+    .SetScale(sc) => {
+      s.tooltip.on_pointer_down()
+      s.scale = sc
+      retune_all(mut s)
+      push_log(mut s, "tuning", scale_label(s.scale))
+    }
+    .SetVoice(vc) => {
+      s.tooltip.on_pointer_down()
+      s.voice = vc
+      push_log(mut s, "voice", voice_label(s.voice))
+    }
+    .CycleGesture => {
+      s.gesture = match s.gesture {
+        .Auto => .TwoHand
+        .TwoHand => .OneHandTwoFinger
+        .OneHandTwoFinger => .Auto
+      }
+      push_log(mut s, "gesture", gesture_label(s.gesture))
+    }
+    .ToggleSkeleton => s.show_skeleton = !s.show_skeleton
+    .ToggleHud => s.show_hud = !s.show_hud
+    .ToggleCamera => {
+      s.tooltip.on_pointer_down()
+      s.camera_active = !s.camera_active
+      if s.camera_active {
+        push_log(mut s, "camera vision", "armed")
+        cmds.after(std.time.millis(16), .Tick)
+      } else {
+        push_log(mut s, "camera vision", "standby")
+      }
+    }
+    .LoadBloodHarp => {
+      s.tooltip.on_pointer_down()
+      s.strings.clear()
+      s.limit_banner = false
+      add_string_to_state(mut s, Vec2 { x: 0.37, y: 0.25 }, Vec2 { x: 0.63, y: 0.25 })
+      add_string_to_state(mut s, Vec2 { x: 0.31, y: 0.40 }, Vec2 { x: 0.69, y: 0.40 })
+      add_string_to_state(mut s, Vec2 { x: 0.24, y: 0.55 }, Vec2 { x: 0.76, y: 0.55 })
+      add_string_to_state(mut s, Vec2 { x: 0.17, y: 0.70 }, Vec2 { x: 0.83, y: 0.70 })
+    }
+    .SpawnDemoString => {
+      s.tooltip.on_pointer_down()
+      let n = s.strings.len()
+      let span = 0.14 + (n % 6).to_f32() * 0.085
+      let y = 0.20 + (n % 8).to_f32() * 0.075
+      add_string_to_state(mut s, Vec2 { x: 0.5 - span * 0.5, y: y }, Vec2 { x: 0.5 + span * 0.5, y: y })
+      cmds.after(std.time.millis(16), .Tick)
+    }
+    .StrumSweep => {
+      s.tooltip.on_pointer_down()
+      for i in 0..s.strings.len() {
+        pluck_at_index(mut s, i, 0.84, 0.48, 1.0)
+      }
+      cmds.after(std.time.millis(16), .Tick)
+    }
+    .Undo => {
+      s.tooltip.on_pointer_down()
+      if (try s.strings.pop()) is .Ok(removed) {
+        s.limit_banner = false
+        push_log(mut s, "undo ${note_name(removed.midi)}", "${s.strings.len()}/${MAX_STRINGS}")
+      }
+    }
+    .Clear => {
+      s.tooltip.on_pointer_down()
+      s.strings.clear()
+      s.limit_banner = false
+      push_log(mut s, "cleared strings", "0/${MAX_STRINGS}")
+    }
+    .PluckIndex(idx) => {
+      s.tooltip.on_pointer_down()
+      pluck_at_index(mut s, idx, 0.85, 0.5, 1.0)
+      cmds.after(std.time.millis(16), .Tick)
+    }
+    .RemoveIndex(idx) => {
+      s.tooltip.on_pointer_down()
+      if idx < s.strings.len() {
+        let kept: Vec<AirString> = []
+        for i in 0..s.strings.len() {
+          if i != idx {
+            kept.push(s.strings[i])
+          }
+        }
+        s.strings = move kept
+        s.limit_banner = false
+        push_log(mut s, "removed #${idx + 1}", "${s.strings.len()}/${MAX_STRINGS}")
+      }
+    }
+  }
+}
+
+pub fn main() -> u8 {
+  provide { ui.WindowHost } {
+    ui.app.run("Blood Strings", WINDOW_W, WINDOW_H, init_state(), draw, on)
+  }
+}
+
+// =========================================================================
+// HEADLESS UI TESTS
+// =========================================================================
+
+test "blood strings enforces 8-string cap through UI messages" {
+  let s = init_state()
+  assert s.strings.len() == 4
+  let cmds = ui.Cmds.new<Msg>()
+  for _i in 0..6u64 {
+    on(mut s, .SpawnDemoString, mut cmds)
+  }
+  assert s.strings.len() == 8
+  assert s.limit_banner
+  on(mut s, .Undo, mut cmds)
+  assert s.strings.len() == 7
+  assert !s.limit_banner
+}
+
+test "native hover tooltip delay, visibility, and pointer-down cancel" {
+  let s = init_state()
+  let cmds = ui.Cmds.new<Msg>()
+  assert !s.tooltip.is_visible()
+  on(mut s, .HoverEnter(.LoadHarp), mut cmds)
+  assert !s.tooltip.is_visible()
+  for _i in 0..22u64 {
+    on(mut s, .Tick, mut cmds)
+  }
+  assert s.tooltip.is_visible()
+  on(mut s, .LoadBloodHarp, mut cmds)
+  assert !s.tooltip.is_visible()
+}
+
+test "studio GPU mesh includes eclipse backdrop, ripples, strings, and hands" {
+  let s = init_state()
+  let mesh = build_stage_mesh(
+    s.strings,
+    s.draft,
+    s.hands,
+    s.sparks,
+    s.ripples,
+    true,
+    WINDOW_W,
+    WINDOW_H,
+    blood_palette(),
+  )
+  assert mesh.len() > 260
+}

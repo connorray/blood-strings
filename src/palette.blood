@@ -1,0 +1,56 @@
+/// Blood Theme palette inspired by blood-lang.org & thinkinginblood.com:
+/// near-black obsidian, bone white, subtle dithered ash, and one arterial crimson.
+namespace blood_strings
+
+@derive(Copy)
+pub struct BloodPalette {
+  pub void_bg: ui.Color
+  pub stage_bg: ui.Color
+  pub surface: ui.Color
+  pub surface_elevated: ui.Color
+  pub border: ui.Color
+  pub border_active: ui.Color
+  pub bone: ui.Color
+  pub bone_bright: ui.Color
+  pub muted: ui.Color
+  pub crimson: ui.Color
+  pub crimson_bright: ui.Color
+  pub crimson_deep: ui.Color
+  pub crimson_glow: ui.Color
+  pub gold: ui.Color
+  pub joint_green: ui.Color
+  pub hud_bg: ui.Color
+}
+
+pub fn blood_palette() -> BloodPalette {
+  BloodPalette {
+    void_bg: ui.Color.srgb(10, 9, 10, 1.0),
+    stage_bg: ui.Color.srgb(13, 12, 13, 1.0),
+    surface: ui.Color.srgb(20, 17, 19, 1.0),
+    surface_elevated: ui.Color.srgb(28, 22, 25, 1.0),
+    border: ui.Color.srgb(46, 33, 38, 1.0),
+    border_active: ui.Color.srgb(220, 31, 58, 0.72),
+    bone: ui.Color.srgb(227, 225, 221, 1.0),
+    bone_bright: ui.Color.srgb(255, 243, 236, 1.0),
+    muted: ui.Color.srgb(168, 161, 149, 1.0),
+    crimson: ui.Color.srgb(220, 31, 58, 1.0),
+    crimson_bright: ui.Color.srgb(255, 66, 88, 1.0),
+    crimson_deep: ui.Color.srgb(122, 14, 31, 1.0),
+    crimson_glow: ui.Color.srgb(244, 71, 95, 0.42),
+    gold: ui.Color.srgb(209, 188, 140, 1.0),
+    joint_green: ui.Color.srgb(156, 203, 126, 1.0),
+    hud_bg: ui.Color.srgb(9, 8, 9, 0.88),
+  }
+}
+
+/// Blends string aura color by normalized pitch `t` in [0, 1]:
+/// long low strings glow deep arterial crimson; short high strings burn crimson-to-bone white.
+pub fn string_aura_color(p: BloodPalette, pitch_t: f32) -> ui.Color {
+  let clamped = std.num.clamp(pitch_t, 0.0, 1.0)
+  ui.Color.mix_srgb(p.crimson, p.crimson_bright, clamped)
+}
+
+pub fn string_sheath_color(p: BloodPalette, pitch_t: f32) -> ui.Color {
+  let clamped = std.num.clamp(pitch_t, 0.0, 1.0)
+  ui.Color.mix_srgb(p.crimson_bright, p.bone_bright, 0.35 + clamped * 0.45)
+}

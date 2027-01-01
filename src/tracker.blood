@@ -1,0 +1,220 @@
+/// 21-point hand landmark tracking, scale-invariant gesture recognition
+/// (two-hand point/pinch stretch & one-hand two-finger point-drag),
+/// and pure-Blood RGBA camera frame skin+motion vision analyzer.
+namespace blood_strings
+
+pub const HAND_BONES: [[u64; 2]; 21] = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20],
+  [0, 17],
+]
+
+pub const FINGERTIP_IDS: [u64; 5] = [4, 8, 12, 16, 20]
+
+@derive(Copy)
+pub struct HandPose {
+  pub pinch_gap: f32 = 1.0
+  pub pinching: bool = false
+  pub one_finger_point: bool = false
+  pub two_finger_point: bool = false
+  pub open_hand: bool = false
+  pub anchor: Vec2 = Vec2 {}
+}
+
+@derive(Copy)
+pub struct TrackedHand {
+  pub active: bool = false
+  pub is_right: bool = true
+  pub lm: [Vec2; 21] = [Vec2 {}; 21]
+  pub pose: HandPose = HandPose {}
+}
+
+/// Raw mirrored RGBA camera frame buffer for pure-Blood vision tracking.
+pub struct CameraFrame {
+  pub width: u64
+  pub height: u64
+  pub rgba: Vec<u8>
+}
+
+pub fn dist_vec2(a: Vec2, b: Vec2) -> f32 {
+  hypot_f32(b.x - a.x, b.y - a.y)
+}
+
+/// Scale-invariant hand pose classification from 21 normalized landmarks.
+pub fn classify_hand_pose(lm: [Vec2; 21], was_pinching: bool) -> HandPose {
+  let wrist = lm[0]
+  let mid_mcp = lm[9]
+  let raw_size = dist_vec2(wrist, mid_mcp)
+  let hand_size = if raw_size > 0.04 { raw_size } else { 0.04 }
+
+  let index_ext = is_finger_extended(lm, wrist, hand_size, 8, 6, 5)
+  let middle_ext = is_finger_extended(lm, wrist, hand_size, 12, 10, 9)
+  let ring_ext = is_finger_extended(lm, wrist, hand_size, 16, 14, 13)
+  let pinky_ext = is_finger_extended(lm, wrist, hand_size, 20, 18, 17)
+
+  let gap = dist_vec2(lm[4], lm[8]) / hand_size
+  let pinching = if was_pinching { gap < 0.48 } else { gap < 0.35 }
+
+  let one_pt = index_ext && !middle_ext && !ring_ext && !pinky_ext
+  let two_pt = index_ext && middle_ext && !ring_ext && !pinky_ext
+  let open_h = index_ext && middle_ext && ring_ext
+
+  let anchor = if pinching {
+    Vec2 { x: (lm[4].x + lm[8].x) * 0.5, y: (lm[4].y + lm[8].y) * 0.5 }
+  } else if two_pt {
+    Vec2 { x: (lm[8].x + lm[12].x) * 0.5, y: (lm[8].y + lm[12].y) * 0.5 }
+  } else {
+    lm[8]
+  }
+
+  HandPose {
+    pinch_gap: gap,
+    pinching: pinching,
+    one_finger_point: one_pt,
+    two_finger_point: two_pt,
+    open_hand: open_h,
+    anchor: anchor,
+  }
+}
+
+priv fn is_finger_extended(
+  lm: [Vec2; 21],
+  wrist: Vec2,
+  hand_size: f32,
+  tip: u64,
+  pip: u64,
+  mcp: u64,
+) -> bool {
+  let d_tip = dist_vec2(wrist, lm[tip])
+  let d_pip = dist_vec2(wrist, lm[pip])
+  let d_mcp_tip = dist_vec2(lm[mcp], lm[tip])
+  d_tip > d_pip * 1.1 && d_mcp_tip > hand_size * 0.52
+}
+
+pub fn is_two_hand_creator(p: HandPose) -> bool {
+  p.pinching || p.one_finger_point || p.two_finger_point
+}
+
+/// Generates a procedural 21-point articulated hand skeleton anchored at a fingertip
+/// (used for CV blob projection and pointer/touch mode).
+pub fn synthetic_hand_skeleton(tip: Vec2, side_dir: f32) -> [Vec2; 21] {
+  let s: f32 = 0.085
+  let lm: [Vec2; 21] = [Vec2 {}; 21]
+  let wrist = Vec2 { x: tip.x + side_dir * s * 0.55, y: tip.y + s * 1.45 }
+  lm[0] = wrist
+
+  // Thumb
+  lm[1] = Vec2 { x: wrist.x - side_dir * s * 0.35, y: wrist.y - s * 0.25 }
+  lm[2] = Vec2 { x: wrist.x - side_dir * s * 0.62, y: wrist.y - s * 0.55 }
+  lm[3] = Vec2 { x: wrist.x - side_dir * s * 0.72, y: wrist.y - s * 0.85 }
+  lm[4] = Vec2 { x: tip.x - side_dir * s * 0.14, y: tip.y + s * 0.22 }
+
+  // Index finger anchored exactly at `tip`
+  lm[5] = Vec2 { x: wrist.x - side_dir * s * 0.28, y: wrist.y - s * 0.82 }
+  lm[6] = Vec2 { x: lm[5].x * 0.65 + tip.x * 0.35, y: lm[5].y * 0.65 + tip.y * 0.35 }
+  lm[7] = Vec2 { x: lm[5].x * 0.30 + tip.x * 0.70, y: lm[5].y * 0.30 + tip.y * 0.70 }
+  lm[8] = tip
+
+  // Middle, Ring, Pinky gently fanned
+  let ox: [f32; 3] = [0.02, 0.28, 0.52]
+  let my: [f32; 3] = [0.86, 0.76, 0.62]
+  let ty: [f32; 3] = [1.32, 1.15, 0.96]
+  let base_ids: [u64; 3] = [9, 13, 17]
+  for k in 0..3u64 {
+    let m = base_ids[k]
+    let mcp = Vec2 { x: wrist.x + side_dir * s * ox[k], y: wrist.y - s * my[k] }
+    let span = ty[k] - my[k]
+    lm[m] = mcp
+    lm[m + 1] = Vec2 { x: mcp.x + side_dir * s * 0.08, y: mcp.y - s * span * 0.45 }
+    lm[m + 2] = Vec2 { x: mcp.x + side_dir * s * 0.12, y: mcp.y - s * span * 0.75 }
+    lm[m + 3] = Vec2 { x: mcp.x + side_dir * s * 0.14, y: mcp.y - s * span }
+  }
+  lm
+}
+
+/// Pure-Blood YCbCr skin detector used by the built-in camera vision fallback.
+pub fn is_skin_rgb(r: u8, g: u8, b: u8) -> bool {
+  let rf = r.to_f32()
+  let gf = g.to_f32()
+  let bf = b.to_f32()
+  let y_lum = 0.299 * rf + 0.587 * gf + 0.114 * bf
+  let cb = 128.0 - 0.1687 * rf - 0.3313 * gf + 0.5 * bf
+  let cr = 128.0 + 0.5 * rf - 0.4187 * gf - 0.0813 * bf
+  y_lum > 45.0 && cb >= 77.0 && cb <= 127.0 && cr >= 133.0 && cr <= 173.0
+}
+
+/// Detects up to 2 hand blobs from a mirrored RGBA camera frame in pure Blood.
+pub fn detect_hands_from_frame(frame: CameraFrame) -> [TrackedHand; 2] {
+  let out: [TrackedHand; 2] = [TrackedHand {}, TrackedHand {}]
+  if frame.width == 0 || frame.height == 0 {
+    return out
+  }
+  let sum_x: [f32; 2] = [0.0, 0.0]
+  let sum_y: [f32; 2] = [0.0, 0.0]
+  let top_x: [f32; 2] = [0.0, 0.0]
+  let top_y: [f32; 2] = [frame.height.to_f32(), frame.height.to_f32()]
+  let counts: [u64; 2] = [0, 0]
+
+  let wf = frame.width.to_f32()
+  let hf = frame.height.to_f32()
+  let half_w = frame.width / 2
+
+  for y in 0..frame.height {
+    for x in 0..frame.width {
+      let off = (y * frame.width + x) * 4
+      if off + 2 < frame.rgba.len() {
+        let r = frame.rgba[off]
+        let g = frame.rgba[off + 1]
+        let b = frame.rgba[off + 2]
+        let nx = x.to_f32() / wf
+        let ny = y.to_f32() / hf
+        let in_center_face = abs_f32(nx - 0.5) < 0.13 && ny > 0.22 && ny < 0.68
+        if is_skin_rgb(r, g, b) && !in_center_face {
+          let side: u64 = if x < half_w { 0 } else { 1 }
+          sum_x[side] += x.to_f32()
+          sum_y[side] += y.to_f32()
+          counts[side] += 1
+          if y.to_f32() < top_y[side] {
+            top_y[side] = y.to_f32()
+            top_x[side] = x.to_f32()
+          }
+        }
+      }
+    }
+  }
+
+  for s in 0..2u64 {
+    if counts[s] > 48 {
+      let cx = (sum_x[s] / counts[s].to_f32()) / wf
+      let tx = top_x[s] / wf
+      let ty = top_y[s] / hf
+      let tip = Vec2 { x: tx * 0.65 + cx * 0.35, y: ty }
+      let dir: f32 = if s == 0 { -1.0 } else { 1.0 }
+      let lm = synthetic_hand_skeleton(tip, dir)
+      out[s] = TrackedHand {
+        active: true,
+        is_right: s == 1,
+        lm: lm,
+        pose: HandPose {
+          pinch_gap: 0.22,
+          pinching: counts[0] > 48 && counts[1] > 48,
+          one_finger_point: true,
+          two_finger_point: false,
+          open_hand: false,
+          anchor: tip,
+        },
+      }
+    }
+  }
+  out
+}
+
+test "synthetic hand skeleton anchors index tip accurately" {
+  let tip = Vec2 { x: 0.42, y: 0.31 }
+  let lm = synthetic_hand_skeleton(tip, 1.0)
+  assert abs_f32(lm[8].x - tip.x) < 0.0001
+  assert abs_f32(lm[8].y - tip.y) < 0.0001
+}

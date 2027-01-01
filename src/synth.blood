@@ -1,0 +1,157 @@
+/// Pure-Blood Karplus-Strong plucked string DSP synthesizer.
+/// Renders stereo PCM frames with fractional delay tuning (< 1 cent),
+/// pluck-position comb filtering, and 3 Blood-themed acoustic voices.
+namespace blood_strings
+
+pub const SAMPLE_RATE: u64 = 44100
+
+pub struct StereoBuffer {
+  pub left: Vec<f32>
+  pub right: Vec<f32>
+  pub sample_rate: u64
+}
+
+/// Deterministic xorshift32 PRNG for zero-capability pluck burst noise.
+@derive(Copy)
+priv struct PluckRng {
+  state: u32
+}
+
+priv fn next_noise(mut rng: PluckRng) -> f32 {
+  let x = rng.state
+  x ^= x << 13
+  x ^= x >> 17
+  x ^= x << 5
+  rng.state = if x == 0 { 0x9E3779B9 } else { x }
+  ((rng.state & 0xFFFF).to_f32() / 32768.0) - 1.0
+}
+
+/// Synthesizes a stereo plucked string note using Karplus-Strong waveguide synthesis.
+pub fn synthesize_pluck(
+  freq_hz: f32,
+  velocity01: f32,
+  pluck_u: f32,
+  pan_x: f32,
+  voice: SoundVoice,
+  seed: u32,
+) -> StereoBuffer {
+  let sr = SAMPLE_RATE.to_f32()
+  let clamped_freq = std.num.clamp(freq_hz, 65.0, 2200.0)
+  let base_dur: f32 = match voice {
+    .BloodHarp => 2.2
+    .CrimsonPluck => 1.85
+    .ObsidianBell => 2.1
+  }
+  let dur_sec = std.num.clamp(
+    base_dur * std.f32.pow(260.0 / clamped_freq, 0.32),
+    0.85,
+    2.6,
+  )
+  let num_samples = (sr * dur_sec).to_u64()
+
+  let exact_delay = sr / clamped_freq
+  let int_delay = exact_delay.to_u64()
+  let frac = exact_delay - int_delay.to_f32()
+  let buf_len = int_delay + 3
+  let delay_line = Vec.filled<f32>(buf_len, 0.0)
+  let raw_noise = Vec.filled<f32>(int_delay, 0.0)
+
+  let vel = std.num.clamp(velocity01, 0.18, 1.0)
+  let brightness: f32 = match voice {
+    .BloodHarp => 0.22 + vel * 0.44
+    .CrimsonPluck => 0.38 + vel * 0.54
+    .ObsidianBell => 0.46 + vel * 0.45
+  }
+
+  let rng = PluckRng { state: if seed == 0 { 0xB100D001 } else { seed } }
+  let lp: f32 = 0.0
+  for i in 0..int_delay {
+    let n = next_noise(mut rng)
+    lp = lp * (1.0 - brightness) + n * brightness
+    raw_noise[i] = lp
+  }
+
+  let comb_pos = std.num.clamp(pluck_u, 0.1, 0.9)
+  let raw_comb = (int_delay.to_f32() * comb_pos).to_u64()
+  let comb_off = if raw_comb < 1 { 1 } else { raw_comb }
+  for i in 0..int_delay {
+    let comb = raw_noise[i] - 0.58 * raw_noise[(i + comb_off) % int_delay]
+    let win = std.f32.sin((PI_F32 * i.to_f32()) / int_delay.to_f32())
+    delay_line[i] = (comb * 0.72 + raw_noise[i] * 0.28) * (0.4 + 0.6 * win)
+  }
+
+  let damp_base: f32 = match voice {
+    .BloodHarp => 0.9965
+    .CrimsonPluck => 0.9942
+    .ObsidianBell => 0.9974
+  }
+  let damping = std.num.clamp(damp_base - (clamped_freq / 45000.0), 0.96, 0.9985)
+  let blend: f32 = match voice {
+    .CrimsonPluck => 0.58
+    _ => 0.50
+  }
+
+  // Constant-power stereo pan from string midpoint X in [0..1]
+  let pan = std.num.clamp((pan_x - 0.5) * 1.4, -0.75, 0.75)
+  let angle = (pan + 1.0) * 0.25 * PI_F32
+  let gain_l = std.f32.cos(angle) * (0.28 + vel * 0.52)
+  let gain_r = std.f32.sin(angle) * (0.28 + vel * 0.52)
+
+  let left = Vec.with_capacity<f32>(num_samples)
+  let right = Vec.with_capacity<f32>(num_samples)
+  let two_pi_f = (2.0 * PI_F32 * clamped_freq) / sr
+  let tail_samples = (sr * 0.08).to_u64()
+
+  let idx: u64 = 0
+  let prev_s: f32 = 0.0
+
+  for n in 0..num_samples {
+    let read_i = (idx + buf_len - int_delay) % buf_len
+    let read_next = (read_i + buf_len - 1) % buf_len
+    let delayed = delay_line[read_i] * (1.0 - frac) + delay_line[read_next] * frac
+    let filtered = (delayed * blend + prev_s * (1.0 - blend)) * damping
+    prev_s = delayed
+    delay_line[idx] = filtered
+
+    let nf = n.to_f32()
+    let sample = match voice {
+      .ObsidianBell => {
+        let env = std.f32.exp(0.0 - nf / (sr * 0.65))
+        let chime = (std.f32.sin(two_pi_f * nf) * 0.28 +
+                     std.f32.sin(two_pi_f * 2.0 * nf) * 0.14 +
+                     std.f32.sin(two_pi_f * 3.0 * nf) * 0.06) * env
+        filtered * 0.70 + chime
+      }
+      .BloodHarp => {
+        let warm = std.f32.sin(two_pi_f * nf) * 0.12 * std.f32.exp(0.0 - nf / (sr * 0.90))
+        filtered * 0.92 + warm
+      }
+      .CrimsonPluck => filtered
+    }
+
+    let tail = num_samples - n
+    let shaped = if tail < tail_samples {
+      sample * (tail.to_f32() / tail_samples.to_f32())
+    } else {
+      sample
+    }
+
+    left.push(shaped * gain_l)
+    right.push(shaped * gain_r)
+    idx = (idx + 1) % buf_len
+  }
+
+  StereoBuffer { left: move left, right: move right, sample_rate: SAMPLE_RATE }
+}
+
+test "karplus-strong pluck produces non-silent stereo audio" {
+  let buf = synthesize_pluck(440.0, 0.8, 0.5, 0.5, .BloodHarp, 42)
+  assert buf.left.len() > 20000
+  assert buf.left.len() == buf.right.len()
+  let peak: f32 = 0.0
+  for i in 0..2048u64 {
+    let a = abs_f32(buf.left[i])
+    if a > peak { peak = a }
+  }
+  assert peak > 0.02
+}

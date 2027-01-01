@@ -1,0 +1,19 @@
+# Blood build artifacts & lock cache
+.blood/
+build/
+target/
+blood-strings
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

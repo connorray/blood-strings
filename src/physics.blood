@@ -1,0 +1,424 @@
+/// Core string physics, inverse-length pitch tuning, strum intersection,
+/// and ember spark simulation. Strictly enforces MAX_STRINGS = 8.
+namespace blood_strings
+
+pub const MAX_STRINGS: u64 = 8
+pub const MIN_NORM_LEN: f32 = 0.085
+pub const MAX_NORM_LEN: f32 = 0.72
+pub const STRUM_COOLDOWN_MS: f32 = 105.0
+pub const PI_F32: f32 = 3.14159265
+
+@derive(Copy, std.Eq)
+pub enum TuningScale {
+  Chromatic,
+  Pentatonic,
+  MinorPent,
+  Continuous,
+}
+
+@derive(Copy, std.Eq)
+pub enum SoundVoice {
+  BloodHarp,
+  CrimsonPluck,
+  ObsidianBell,
+}
+
+@derive(Copy, std.Eq)
+pub enum GestureMode {
+  Auto,
+  TwoHand,
+  OneHandTwoFinger,
+}
+
+@derive(Copy, std.Eq)
+pub struct LimitReached {
+  pub max: u64
+}
+
+@derive(Copy, std.Eq)
+pub struct TooShort {
+  pub len_px: u64
+}
+
+@derive(Copy)
+pub struct Vec2 {
+  pub x: f32 = 0.0
+  pub y: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct PitchInfo {
+  pub len_px: u64
+  pub norm_len: f32
+  pub pitch_t: f32
+  pub midi: f32
+  pub freq_hz: f32
+}
+
+@derive(Copy)
+pub struct AirString {
+  pub id: u64
+  pub p1: Vec2
+  pub p2: Vec2
+  pub freq_hz: f32
+  pub midi: u64
+  pub len_px: u64
+  pub pitch_t: f32
+  pub amp: f32 = 0.0
+  pub phase: f32 = 0.0
+  pub pluck_u: f32 = 0.5
+  pub pluck_dir: f32 = 1.0
+  pub flash: f32 = 1.0
+  pub cooldown_ms: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct EmberSpark {
+  pub x: f32
+  pub y: f32
+  pub vx: f32
+  pub vy: f32
+  pub life: f32
+  pub decay: f32
+  pub size: f32
+  pub is_crimson: bool
+}
+
+@derive(Copy)
+pub struct AcousticRipple {
+  pub x: f32
+  pub y: f32
+  pub radius: f32
+  pub max_radius: f32
+  pub life: f32
+}
+
+@derive(Copy)
+pub struct StrumHit {
+  pub u: f32
+  pub side: f32
+}
+
+pub const NOTE_NAMES: [str; 12] = [
+  "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+]
+
+pub fn note_name(midi: u64) -> str {
+  let idx = midi % 12
+  let octave = (midi / 12).to_i64() - 1
+  "${NOTE_NAMES[idx]}${octave}"
+}
+
+pub fn scale_label(s: TuningScale) -> str {
+  match s {
+    .Chromatic => "Chromatic (C3-C6)"
+    .Pentatonic => "C Maj Pentatonic"
+    .MinorPent => "A Min Pentatonic"
+    .Continuous => "Continuous"
+  }
+}
+
+pub fn voice_label(v: SoundVoice) -> str {
+  match v {
+    .BloodHarp => "Blood Harp"
+    .CrimsonPluck => "Crimson Pluck"
+    .ObsidianBell => "Obsidian Bell"
+  }
+}
+
+pub fn gesture_label(g: GestureMode) -> str {
+  match g {
+    .Auto => "Auto (2-Hand + 2-Finger)"
+    .TwoHand => "Two-Hand Stretch"
+    .OneHandTwoFinger => "1-Hand 2-Finger Drag"
+  }
+}
+
+pub fn midi_to_freq(midi: f32) -> f32 {
+  440.0 * std.f32.pow(2.0, (midi - 69.0) / 12.0)
+}
+
+priv fn quantize_midi(raw: f32, scale: TuningScale) -> f32 {
+  match scale {
+    .Continuous => raw
+    .Chromatic => (raw + 0.5).to_i64().to_f32()
+    .Pentatonic => snap_to_intervals(raw, [0, 2, 4, 7, 9])
+    .MinorPent => snap_to_intervals(raw, [0, 3, 5, 7, 10])
+  }
+}
+
+priv fn snap_to_intervals(raw: f32, intervals: [i64; 5]) -> f32 {
+  let base_oct = (raw.to_i64() / 12) * 12
+  let best = raw
+  let best_dist: f32 = 999.0
+  for oct_off in -1i64..=1i64 {
+    for iv in intervals {
+      let cand = (base_oct + oct_off * 12 + iv).to_f32()
+      let d = abs_f32(cand - raw)
+      if d < best_dist {
+        best_dist = d
+        best = cand
+      }
+    }
+  }
+  best
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+  if x < 0.0 { 0.0 - x } else { x }
+}
+
+pub fn hypot_f32(dx: f32, dy: f32) -> f32 {
+  std.f32.sqrt(dx * dx + dy * dy)
+}
+
+/// Computes pitch from normalized endpoints [0..1]:
+/// Shorter string -> higher pitch (up to C6, ~1046.5 Hz)
+/// Longer string  -> lower pitch  (down to C3, ~130.8 Hz)
+pub fn compute_pitch(
+  p1: Vec2,
+  p2: Vec2,
+  stage_w: f32,
+  stage_h: f32,
+  scale: TuningScale,
+) -> PitchInfo {
+  let dx = (p2.x - p1.x) * stage_w
+  let dy = (p2.y - p1.y) * stage_h
+  let len_px_f = hypot_f32(dx, dy)
+  let denom = if stage_w > 1.0 { stage_w } else { 1.0 }
+  let norm_len = len_px_f / denom
+
+  let clamped = std.num.clamp(norm_len, MIN_NORM_LEN, MAX_NORM_LEN)
+  let pitch_t = (std.f32.ln(MAX_NORM_LEN) - std.f32.ln(clamped)) /
+                (std.f32.ln(MAX_NORM_LEN) - std.f32.ln(MIN_NORM_LEN))
+  let raw_midi = 48.0 + pitch_t * 36.0
+  let midi = quantize_midi(raw_midi, scale)
+  let freq_hz = midi_to_freq(midi)
+
+  PitchInfo {
+    len_px: len_px_f.to_u64(),
+    norm_len: norm_len,
+    pitch_t: pitch_t,
+    midi: midi,
+    freq_hz: freq_hz,
+  }
+}
+
+/// Creates a validated AirString while strictly enforcing MAX_STRINGS = 8.
+pub fn create_string(
+  existing_count: u64,
+  id: u64,
+  p1: Vec2,
+  p2: Vec2,
+  stage_w: f32,
+  stage_h: f32,
+  scale: TuningScale,
+) -> AirString fails { LimitReached, TooShort } {
+  if existing_count >= MAX_STRINGS {
+    fail LimitReached { max: MAX_STRINGS }
+  }
+  let info = compute_pitch(p1, p2, stage_w, stage_h, scale)
+  if info.norm_len < MIN_NORM_LEN {
+    fail TooShort { len_px: info.len_px }
+  }
+  AirString {
+    id: id,
+    p1: p1,
+    p2: p2,
+    freq_hz: info.freq_hz,
+    midi: (info.midi + 0.5).to_u64(),
+    len_px: info.len_px,
+    pitch_t: info.pitch_t,
+    amp: 12.0,
+    phase: 0.0,
+    pluck_u: 0.5,
+    pluck_dir: 1.0,
+    flash: 1.0,
+    cooldown_ms: 0.0,
+  }
+}
+
+/// Exact 2D line-segment intersection test between motion AB and string CD.
+pub fn segment_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<StrumHit> {
+  let rx = b.x - a.x
+  let ry = b.y - a.y
+  let sx = d.x - c.x
+  let sy = d.y - c.y
+  let denom = rx * sy - ry * sx
+  if abs_f32(denom) < 0.000001 {
+    return .None
+  }
+  let qpx = c.x - a.x
+  let qpy = c.y - a.y
+  let t = (qpx * sy - qpy * sx) / denom
+  let u = (qpx * ry - qpy * rx) / denom
+  if t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0 {
+    let side = if denom >= 0.0 { 1.0 } else { -1.0 }
+    .Some(StrumHit { u: u, side: side })
+  } else {
+    .None
+  }
+}
+
+/// Applies a strum excitation to a string if its cooldown has elapsed.
+pub fn excite_string(mut s: AirString, vel01: f32, pluck_u: f32, dir: f32) -> bool {
+  if s.cooldown_ms > 0.0 {
+    return false
+  }
+  let v = std.num.clamp(vel01, 0.22, 1.0)
+  let max_disp = 11.0 + (1.0 - s.pitch_t) * 14.0
+  let next_amp = max_disp * v
+  s.amp = if s.amp * 0.4 > next_amp { s.amp * 0.4 } else { next_amp }
+  s.phase = 0.0
+  s.pluck_u = std.num.clamp(pluck_u, 0.08, 0.92)
+  s.pluck_dir = if dir >= 0.0 { 1.0 } else { -1.0 }
+  s.flash = 1.0
+  s.cooldown_ms = STRUM_COOLDOWN_MS
+  true
+}
+
+/// Steps damped standing-wave physics for one frame (`dt_sec`).
+pub fn step_string_physics(mut s: AirString, dt_sec: f32) {
+  let dt_ms = dt_sec * 1000.0
+  if s.cooldown_ms > dt_ms {
+    s.cooldown_ms -= dt_ms
+  } else {
+    s.cooldown_ms = 0.0
+  }
+
+  if s.amp > 0.04 {
+    let visual_freq = 28.0 + s.pitch_t * 36.0
+    s.phase += dt_sec * visual_freq * PI_F32 * 0.5
+    let decay_rate = 2.0 + s.pitch_t * 2.2
+    s.amp *= std.f32.exp(0.0 - decay_rate * dt_sec)
+  } else {
+    s.amp = 0.0
+  }
+
+  if s.flash > 0.01 {
+    s.flash *= std.f32.exp(0.0 - 5.2 * dt_sec)
+  } else {
+    s.flash = 0.0
+  }
+}
+
+/// Evaluates standing-wave perpendicular displacement at parameter `u` in [0, 1].
+pub fn string_displacement(s: AirString, u: f32) -> f32 {
+  if s.amp <= 0.01 {
+    return 0.0
+  }
+  let m1 = std.f32.sin(PI_F32 * u) * std.f32.sin(s.phase)
+  let m2 = std.f32.sin(2.0 * PI_F32 * u) * std.f32.sin(s.phase * 2.02) * 0.34 * std.f32.sin(2.0 * PI_F32 * s.pluck_u)
+  let m3 = std.f32.sin(3.0 * PI_F32 * u) * std.f32.sin(s.phase * 3.05) * 0.14
+  (m1 + m2 + m3) * s.amp * s.pluck_dir
+}
+
+pub fn step_sparks(mut sparks: Vec<EmberSpark>, dt_sec: f32) {
+  let drag = std.f32.exp(0.0 - 2.6 * dt_sec)
+  let next: Vec<EmberSpark> = []
+  for sp in sparks {
+    let life = sp.life - sp.decay * dt_sec
+    if life > 0.0 {
+      next.push(EmberSpark {
+        x: sp.x + sp.vx * dt_sec,
+        y: sp.y + sp.vy * dt_sec,
+        vx: sp.vx * drag,
+        vy: sp.vy * drag + 18.0 * dt_sec,
+        life: life,
+        decay: sp.decay,
+        size: sp.size,
+        is_crimson: sp.is_crimson,
+      })
+    }
+  }
+  sparks = move next
+}
+
+pub fn step_ripples(mut ripples: Vec<AcousticRipple>, dt_sec: f32) {
+  let next: Vec<AcousticRipple> = []
+  let rate = std.num.clamp(dt_sec * 6.5, 0.0, 1.0)
+  for rp in ripples {
+    let life = rp.life - dt_sec * 1.9
+    if life > 0.0 {
+      next.push(AcousticRipple {
+        x: rp.x,
+        y: rp.y,
+        radius: rp.radius + (rp.max_radius - rp.radius) * rate,
+        max_radius: rp.max_radius,
+        life: life,
+      })
+    }
+  }
+  ripples = move next
+}
+
+// =========================================================================
+// PURE BLOOD UNIT TESTS
+// =========================================================================
+
+test "shorter string yields higher pitch than longer string" {
+  let short_p = compute_pitch(
+    Vec2 { x: 0.40, y: 0.50 },
+    Vec2 { x: 0.55, y: 0.50 },
+    1000.0,
+    600.0,
+    .Chromatic,
+  )
+  let long_p = compute_pitch(
+    Vec2 { x: 0.15, y: 0.50 },
+    Vec2 { x: 0.85, y: 0.50 },
+    1000.0,
+    600.0,
+    .Chromatic,
+  )
+  assert short_p.freq_hz > long_p.freq_hz
+  assert short_p.midi > long_p.midi
+}
+
+test "max 8 strings invariant is strictly enforced" {
+  let _ = create_string(
+    7,
+    8,
+    Vec2 { x: 0.2, y: 0.5 },
+    Vec2 { x: 0.7, y: 0.5 },
+    1000.0,
+    600.0,
+    .Chromatic,
+  )?
+  let _ = (create_string(
+    8,
+    9,
+    Vec2 { x: 0.2, y: 0.5 },
+    Vec2 { x: 0.7, y: 0.5 },
+    1000.0,
+    600.0,
+    .Chromatic,
+  ) catch {
+    LimitReached { max } => {
+      assert max == 8
+      return
+    }
+    TooShort { .. } => {
+      assert false
+      return
+    }
+  })
+  assert false
+}
+
+test "strumming segment intersection detects crossing accurately" {
+  let hit = segment_intersect(
+    Vec2 { x: 0.5, y: 0.2 },
+    Vec2 { x: 0.5, y: 0.8 },
+    Vec2 { x: 0.2, y: 0.5 },
+    Vec2 { x: 0.8, y: 0.5 },
+  )
+  assert hit is .Some(_)
+  let miss = segment_intersect(
+    Vec2 { x: 0.1, y: 0.2 },
+    Vec2 { x: 0.1, y: 0.8 },
+    Vec2 { x: 0.3, y: 0.5 },
+    Vec2 { x: 0.8, y: 0.5 },
+  )
+  assert miss is .None
+}
