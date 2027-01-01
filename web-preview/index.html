@@ -411,6 +411,21 @@
           <span class="hidden md:inline">Harp</span>
         </button>
 
+        <!-- Load 8-String Wii Shop Channel Riff -->
+        <button id="btnWiiPreset" type="button" class="hw-btn"
+          aria-label="Load 8-string Wii Shop Channel riff preset"
+          data-tip="Wii Shop Riff"
+          data-kbd="W"
+          data-sub="8 bossa-pluck strings (F#4-A4-C#5-A4-F#4-D4×3) · Swipe down to play"
+          data-tip-side="bottom">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V5l12-2v13"/>
+            <circle cx="6" cy="18" r="3"/>
+            <circle cx="18" cy="16" r="3"/>
+          </svg>
+          <span class="hidden md:inline">Wii Shop</span>
+        </button>
+
         <!-- Undo -->
         <button id="btnUndo" type="button" aria-disabled="true" class="hw-btn hw-icon-only"
           aria-label="Undo last string"
@@ -660,12 +675,13 @@
       const MAX_STRINGS = 8;
       const MIN_STRING_NORM_LEN = 0.085;
       const MAX_STRING_NORM_LEN = 0.72;
-      const STRUM_COOLDOWN_MS = 90;
+      const STRUM_COOLDOWN_MS = 135;
+      const STRUM_CLEAR_DIST_PX = 22;
       const POST_COMMIT_COOLDOWN_MS = 500;
       const POST_COMMIT_STRUM_GRACE_MS = 280;
       const RELEASE_GRACE_MS = 85;
       const DUPLICATE_ENDPOINT_DIST_PX = 28;
-      const TRACK_INPUT_WIDTH = 256;
+      const TRACK_INPUT_WIDTH = 384;
       const MOTION_W = 160;
       const MOTION_H = 90;
       const WAVE_SEGMENTS = 24;
@@ -715,6 +731,7 @@
         atmosphere: 'eclipse', // 'eclipse' | 'ember' | 'void'
         scale: 'chromatic',
         voice: 'harp',
+        activePreset: 'none', // 'none' | 'harp' | 'wii-shop'
         fps: 0,
         frameCount: 0,
         lastFpsTime: performance.now(),
@@ -795,6 +812,7 @@
       const btnUndo = document.getElementById('btnUndo');
       const btnClear = document.getElementById('btnClear');
       const btnDemoPreset = document.getElementById('btnDemoPreset');
+      const btnWiiPreset = document.getElementById('btnWiiPreset');
       const btnSettings = document.getElementById('btnSettings');
       const settingsPopover = document.getElementById('settingsPopover');
       const btnOverlayCamera = document.getElementById('btnOverlayCamera');
@@ -1286,8 +1304,10 @@
       }
 
       function clearAllStrings() {
+        cancelPresetTimers();
         if (state.strings.length === 0) return;
         state.strings = [];
+        state.activePreset = 'none';
         logHud('cleared all strings', '0/8');
         updateControlsUI();
         renderStringRack();
@@ -1379,10 +1399,51 @@
         }
       }
 
+      let presetTimers = [];
+
+      function cancelPresetTimers() {
+        for (const id of presetTimers) clearTimeout(id);
+        presetTimers = [];
+      }
+
+      // Exact inverse of computePitchFromEndpoints: returns horizontal normLen for a target MIDI note
+      function normLenForMidi(midi) {
+        const t = Math.max(0, Math.min(1, (midi - 48) / 36));
+        return Math.exp(
+          Math.log(MAX_STRING_NORM_LEN) -
+          t * (Math.log(MAX_STRING_NORM_LEN) - Math.log(MIN_STRING_NORM_LEN))
+        );
+      }
+
+      function setSegmentedActive(containerId, val) {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        el.querySelectorAll('.seg-btn').forEach(b => {
+          b.classList.toggle('active', b.dataset.val === val);
+        });
+      }
+
+      // Exact 8-note Wii Shop Channel hook in D Major (F#4, A4, C#5, A4, F#4, D4, D4, D4)
+      // Vertically spaced proportionally to the real bossa rhythm so one smooth downward swipe plays the groove!
+      const WII_SHOP_RIFF = [
+        { midi: 66, y: 0.16,  delayMs: 0 },     // F#4
+        { midi: 69, y: 0.24,  delayMs: 185 },   // A4
+        { midi: 73, y: 0.32,  delayMs: 370 },   // C#5 (hold!)
+        { midi: 69, y: 0.47,  delayMs: 740 },   // A4
+        { midi: 66, y: 0.55,  delayMs: 925 },   // F#4
+        { midi: 62, y: 0.63,  delayMs: 1110 },  // D4
+        { midi: 62, y: 0.705, delayMs: 1295 },  // D4
+        { midi: 62, y: 0.78,  delayMs: 1480 }   // D4
+      ];
+
       function loadDemoPreset() {
         ensureAudio();
+        cancelPresetTimers();
         startOverlay.classList.add('hidden');
         state.strings = [];
+        state.activePreset = 'harp';
+        updateControlsUI();
+        renderStringRack();
         const presets = [
           [0.37, 0.25, 0.63, 0.25],
           [0.31, 0.40, 0.69, 0.40],
@@ -1390,7 +1451,32 @@
           [0.17, 0.70, 0.83, 0.70]
         ];
         presets.forEach((coords, i) => {
-          setTimeout(() => addString(coords[0], coords[1], coords[2], coords[3]), i * 115);
+          presetTimers.push(setTimeout(() => addString(coords[0], coords[1], coords[2], coords[3]), i * 115));
+        });
+      }
+
+      function loadWiiShopPreset() {
+        ensureAudio();
+        cancelPresetTimers();
+        startOverlay.classList.add('hidden');
+        state.strings = [];
+        state.activePreset = 'wii-shop';
+        // Tune to Chromatic + bright nylon Crimson Pluck for authentic bossa-guitar Wii Shop bounce!
+        state.scale = 'chromatic';
+        state.voice = 'guitar';
+        setSegmentedActive('scaleSeg', 'chromatic');
+        setSegmentedActive('voiceSeg', 'guitar');
+        updateControlsUI();
+        renderStringRack();
+        logHud('wii shop channel', 'swipe down · 8/8');
+
+        WII_SHOP_RIFF.forEach((step) => {
+          const halfLen = normLenForMidi(step.midi) * 0.5;
+          const x1 = 0.5 - halfLen;
+          const x2 = 0.5 + halfLen;
+          presetTimers.push(setTimeout(() => {
+            addString(x1, step.y, x2, step.y, false);
+          }, step.delayMs));
         });
       }
 
@@ -1555,6 +1641,7 @@
       let workerBusy = false;
       let workerPendingFrame = false;
       let workerLastTs = 0;
+      let workerDetectWarmup = 0;
       let workerDetectSum = 0;
       let workerDetectSamples = 0;
       let workerLoggedLatency = false;
@@ -1707,12 +1794,16 @@
                 workerBusy = false;
                 if (state.cameraActive) {
                   if (!workerLoggedLatency && msg.detectMs > 0) {
-                    workerDetectSum += msg.detectMs;
-                    workerDetectSamples++;
-                    if (workerDetectSamples >= 8) {
-                      workerLoggedLatency = true;
-                      const avgMs = (workerDetectSum / workerDetectSamples).toFixed(1);
-                      logHud(`worker ${msg.delegate.toLowerCase()} avg`, `${avgMs} ms/frame`);
+                    if (workerDetectWarmup < 4) {
+                      workerDetectWarmup++;
+                    } else {
+                      workerDetectSum += msg.detectMs;
+                      workerDetectSamples++;
+                      if (workerDetectSamples >= 8) {
+                        workerLoggedLatency = true;
+                        const avgMs = (workerDetectSum / workerDetectSamples).toFixed(1);
+                        logHud(`worker ${msg.delegate.toLowerCase()} avg`, `${avgMs} ms/frame`);
+                      }
                     }
                   }
                   ingestMediaPipeDetections(msg.landmarks, msg.handednesses, performance.now(), msg.captureTs);
@@ -1858,57 +1949,15 @@
         }
       }
 
-      // Compute strict normalized bounding corridors around tracked thumb+fingers
-      // (plus short ballistic ghosts only for fast-moving blurred hands) so head/face/body
-      // motion can NEVER trigger a strum!
+      // Compute strict normalized bounding corridors ONLY for short ballistic blur ghosts
+      // (hands that were moving fast > 520 px/s and temporarily disappeared from MediaPipe).
+      // Whenever MediaPipe IS tracking a hand, its single-pick cross-and-clear latch handles
+      // 100% of strums cleanly — eliminating ALL fast-swipe <-> flick double-strum echoes!
       function getHandStrumCorridors(nowMs) {
         const corridors = [];
-
-        // 1. Active tracked hands (thumb + fingers + velocity lookahead)
-        for (let i = 0; i < latestHands.length; i++) {
-          const h = latestHands[i];
-          if (!h || !h.lmStage || h.lmStage.length < 21) continue;
-          let minX = 1, minY = 1, maxX = 0, maxY = 0;
-          for (let j = 1; j < 21; j++) {
-            const p = h.lmStage[j];
-            if (p.x < minX) minX = p.x;
-            if (p.x > maxX) maxX = p.x;
-            if (p.y < minY) minY = p.y;
-            if (p.y > maxY) maxY = p.y;
-          }
-          // Include previous frame fingertip positions so fast crossings stay inside corridor
-          if (h.tr && h.tr.prevTips) {
-            for (const p of h.tr.prevTips.values()) {
-              if (p.x < minX) minX = p.x;
-              if (p.x > maxX) maxX = p.x;
-              if (p.y < minY) minY = p.y;
-              if (p.y > maxY) maxY = p.y;
-            }
-          }
-          // Extend forward along finger/palm velocity for motion blur lead
-          let vx = 0, vy = 0;
-          if (h.velocities && h.velocities[8] && h.velocities[9]) {
-            vx = (h.velocities[8].vx + h.velocities[9].vx) * 0.5;
-            vy = (h.velocities[8].vy + h.velocities[9].vy) * 0.5;
-          }
-          const leadX = Math.max(-0.22, Math.min(0.22, vx * 0.065));
-          const leadY = Math.max(-0.22, Math.min(0.22, vy * 0.065));
-          if (leadX < 0) minX += leadX; else maxX += leadX;
-          if (leadY < 0) minY += leadY; else maxY += leadY;
-
-          const pad = 0.055;
-          corridors.push({
-            minX: Math.max(0, minX - pad),
-            minY: Math.max(0, minY - pad),
-            maxX: Math.min(1, maxX + pad),
-            maxY: Math.min(1, maxY + pad)
-          });
-        }
-
-        // 2. Short-lived ballistic ghosts for hands that JUST blurred out mid-swipe (< 360ms)
         for (const [k, g] of state.handGhosts.entries()) {
           const ageMs = nowMs - g.bornMs;
-          if (ageMs > 360) {
+          if (ageMs > 340) {
             state.handGhosts.delete(k);
             continue;
           }
@@ -1919,7 +1968,6 @@
           const shiftY = Math.max(-0.35, Math.min(0.35, g.vy * dampT));
           const cx = (g.minX + g.maxX) * 0.5 + shiftX;
           const cy = (g.minY + g.maxY) * 0.5 + shiftY;
-          // Expire ghost immediately if its trajectory carried it off-screen
           if (cx < -0.05 || cx > 1.05 || cy < -0.05 || cy > 1.05) {
             state.handGhosts.delete(k);
             continue;
@@ -1932,7 +1980,6 @@
             maxY: Math.min(1, Math.max(g.maxY, g.maxY + shiftY) + pad)
           });
         }
-
         return corridors;
       }
 
@@ -2106,6 +2153,13 @@
             const approxSpeedPx = Math.round(950 + vel01 * 2900);
             str._motionArmed = false;
             str._motionDisarmMs = nowMs;
+            str._lastGhostPluckMs = nowMs;
+            // Disarm all tracked hands on this string so MediaPipe re-acquisition never echoes this pluck!
+            for (const tr of state.trackedHands.values()) {
+              if (tr.stringSides && tr.stringSides.has(str.id)) {
+                tr.stringSides.get(str.id).armed = false;
+              }
+            }
             pluckString(str, vel01, bestU, dir, approxSpeedPx, false, 'fast swipe');
           }
 
@@ -2276,8 +2330,8 @@
           let tr = state.trackedHands.get(item.key);
           if (!tr) {
             const filters = new Array(21);
-            // Ultra-tight One Euro Filter: sub-pixel steady when still, ~1-2ms lag when moving!
-            for (let j = 0; j < 21; j++) filters[j] = new OneEuroFilter2D(10.0, 110.0, 12.0);
+            // Smooth & crisp One Euro Filter: rock-steady when finger-picking, instant on fast waves
+            for (let j = 0; j < 21; j++) filters[j] = new OneEuroFilter2D(4.8, 70.0, 4.5);
             tr = {
               id: item.key,
               label: item.label,
@@ -2290,7 +2344,9 @@
               velocities: new Array(21),
               accels: new Array(21),
               pinching: false,
-              prevTips: null,
+              prevPick: null,
+              prevPickMs: 0,
+              stringSides: new Map(), // stringId -> { side, armed } cross-and-clear latch
               lastUpdateMs: nowMs,
               lastCaptureTs: effectiveCaptureTs,
               lastSeenMs: nowMs
@@ -2375,18 +2431,18 @@
           });
         }
 
-        // Convert newly missing fast-moving hands into short-lived ballistic ghosts (for motion-blur swipes),
-        // while ignoring hands that exited off the screen edge or were stationary!
+        // Convert newly missing fast-moving hands (> 480 px/s) into short-lived ballistic blur ghosts,
+        // while strictly rejecting slow 1-frame flickers and hands exiting off the frame edges!
         for (const [k, tr] of state.trackedHands.entries()) {
           if (!seenKeys.has(k)) {
             if (!state.handGhosts.has(k) && tr.lmStage && tr.lmStage[8] && tr.velocities && tr.velocities[8]) {
               const vx = (tr.velocities[8].vx + (tr.velocities[9] ? tr.velocities[9].vx : 0)) * 0.5;
               const vy = (tr.velocities[8].vy + (tr.velocities[9] ? tr.velocities[9].vy : 0)) * 0.5;
               const speedPx = Math.hypot(vx * stageWidth, vy * stageHeight);
-              const exitingBottom = tr.cy > 0.78 && vy > 0.22;
-              const exitingLeft = tr.cx < 0.10 && vx < -0.22;
-              const exitingRight = tr.cx > 0.90 && vx > 0.22;
-              if (speedPx > 220 && !exitingBottom && !exitingLeft && !exitingRight) {
+              const exitingBottom = tr.cy > 0.78 && vy > 0.18;
+              const exitingLeft = tr.cx < 0.11 && vx < -0.18;
+              const exitingRight = tr.cx > 0.89 && vx > 0.18;
+              if (speedPx > 480 && !exitingBottom && !exitingLeft && !exitingRight) {
                 let minX = 1, minY = 1, maxX = 0, maxY = 0;
                 for (let j = 1; j < 21; j++) {
                   const p = tr.lmStage[j];
@@ -2549,26 +2605,116 @@
         }
 
         // =====================================================================
-        // ULTRA-RESPONSIVE FINGERTIP + DIP STRUMMING (Using true detectDtSec!)
+        // SINGLE-PICK CROSS-AND-CLEAR STRUMMING (ZERO DOUBLE-STRUMS!)
+        // - Uses ONLY extended finger(s) as one clean guitar-pick point per hand
+        //   so curled knuckles/fist NEVER drag behind and double-pluck a string.
+        // - Each (hand, string) pair latches after crossing and requires moving
+        //   >= STRUM_CLEAR_DIST_PX clear of the string before it can re-arm.
         // =====================================================================
+        function getActivePickPoint(hand) {
+          const lm = hand.lmStage;
+          const raw = hand.rawLm;
+          const wrist = lm[0];
+          const isExt = (t, p) => distPx(wrist, lm[t]) > distPx(wrist, lm[p]) * 1.07;
+          const extTips = [];
+          if (isExt(8, 6)) extTips.push(8);
+          if (isExt(12, 10)) extTips.push(12);
+          if (isExt(16, 14)) extTips.push(16);
+          if (isExt(20, 18)) extTips.push(20);
+
+          // Single pointing index finger (or fallback) -> lock cleanly onto index tip #8
+          if (extTips.length === 0 || (extTips.length === 1 && extTips[0] === 8)) {
+            return {
+              x: lm[8].x * 0.62 + raw[8].x * 0.38,
+              y: lm[8].y * 0.62 + raw[8].y * 0.38
+            };
+          }
+          // Single other extended finger -> use that finger's tip
+          if (extTips.length === 1) {
+            const idx = extTips[0];
+            return {
+              x: lm[idx].x * 0.62 + raw[idx].x * 0.38,
+              y: lm[idx].y * 0.62 + raw[idx].y * 0.38
+            };
+          }
+          // Open hand (2+ extended fingers) -> unified average pick of extended tips (1 strum per sweep!)
+          let sx = 0, sy = 0;
+          for (let i = 0; i < extTips.length; i++) {
+            const idx = extTips[i];
+            sx += lm[idx].x * 0.62 + raw[idx].x * 0.38;
+            sy += lm[idx].y * 0.62 + raw[idx].y * 0.38;
+          }
+          return { x: sx / extTips.length, y: sy / extTips.length };
+        }
+
         for (const h of analyzed) {
           const drawing = creating && (
             (state.lastTwoHandActive) ||
             (state.oneHandActiveHand === h.key)
           );
-          const prevTips = h.tr.prevTips;
-          const currTips = new Map();
-          for (const ti of STRUM_LANDMARK_INDICES) {
-            // Blend raw + filtered landmark toward raw for zero-lag fast-flick crossing
-            const fPt = h.lmStage[ti];
-            const rPt = h.rawLm[ti];
-            const pt = { x: fPt.x * 0.35 + rPt.x * 0.65, y: fPt.y * 0.35 + rPt.y * 0.65 };
-            currTips.set(ti, pt);
-            if (!drawing && prevTips && prevTips.has(ti)) {
-              checkStrumSegment(prevTips.get(ti), pt, detectDtSec, 45, 5);
+          const currPick = getActivePickPoint(h);
+          const prevPick = h.tr.prevPick;
+          const prevPickMs = h.tr.prevPickMs || 0;
+          const pickDtSec = prevPickMs > 0 ? (effectiveCaptureTs - prevPickMs) / 1000 : 0;
+
+          if (!h.tr.stringSides) h.tr.stringSides = new Map();
+
+          // Guard against post-dropout teleport crossings (> 130ms gap since THIS hand was last tracked)
+          const validContinuity = prevPick && pickDtSec > 0.005 && pickDtSec <= 0.13;
+
+          if (!drawing && validContinuity && state.strings.length > 0) {
+            const stepPx = Math.hypot((currPick.x - prevPick.x) * stageWidth, (currPick.y - prevPick.y) * stageHeight);
+            const speedPx = stepPx / Math.max(pickDtSec, 0.010);
+
+            for (let si = 0; si < state.strings.length; si++) {
+              const str = state.strings[si];
+              const ax = str.x1 * stageWidth, ay = str.y1 * stageHeight;
+              const bx = str.x2 * stageWidth, by = str.y2 * stageHeight;
+              const sdx = bx - ax, sdy = by - ay;
+              const sLen = Math.hypot(sdx, sdy) || 1;
+              const px = currPick.x * stageWidth, py = currPick.y * stageHeight;
+              const perpPx = ((px - ax) * (-sdy) + (py - ay) * sdx) / sLen;
+              const projU = ((px - ax) * sdx + (py - ay) * sdy) / (sLen * sLen);
+              const currSide = perpPx >= 0 ? 1 : -1;
+              const absPerp = Math.abs(perpPx);
+
+              let rec = h.tr.stringSides.get(str.id);
+              if (!rec) {
+                rec = { side: currSide, armed: absPerp >= 12 || projU < -0.05 || projU > 1.05 };
+                h.tr.stringSides.set(str.id, rec);
+              } else if (!rec.armed) {
+                // Only re-arm once pick moves cleanly clear of the string (>= 22px or past endpoints)
+                if (absPerp >= STRUM_CLEAR_DIST_PX || projU < -0.08 || projU > 1.08) {
+                  rec.armed = true;
+                  rec.side = currSide;
+                }
+              }
+
+              // Never echo a ballistic fast-swipe pluck that just fired on this string (< 260ms ago)
+              const recentlyGhostPlucked = (nowMs - (str._lastGhostPluckMs || 0)) < 260;
+
+              if (rec.armed && !recentlyGhostPlucked && stepPx >= 4 && speedPx >= 35) {
+                // Slight +-0.03 endpoint margin matches the glowing anchor cap radius on short high strings
+                const extDx = (str.x2 - str.x1) * 0.035;
+                const extDy = (str.y2 - str.y1) * 0.035;
+                const hit = segmentIntersect(
+                  prevPick.x, prevPick.y, currPick.x, currPick.y,
+                  str.x1 - extDx, str.y1 - extDy, str.x2 + extDx, str.y2 + extDy
+                );
+                if (hit) {
+                  const vel01 = Math.max(0.26, Math.min(1.0, (speedPx - 35) / 2000 + 0.30));
+                  pluckString(str, vel01, Math.max(0.06, Math.min(0.94, hit.u)), hit.side, speedPx, false, 'flick');
+                  rec.armed = false;
+                  rec.side = currSide;
+                  // Sync optical-flow disarm so fast-swipe sensor never echoes this pluck
+                  str._motionArmed = false;
+                  str._motionDisarmMs = nowMs;
+                }
+              }
             }
           }
-          h.tr.prevTips = currTips;
+          h.tr.prevPick = currPick;
+          h.tr.prevPickMs = effectiveCaptureTs;
         }
       }
 
@@ -3057,7 +3203,9 @@
         }
       }
 
-      // Compute 2nd-order true-latency-compensated 120Hz hand landmarks glued tightly to live video!
+      // Compute speed-adaptive latency-compensated 120Hz hand landmarks:
+      // - Slow/deliberate picking: smooth 1st-order lead (zero acceleration jitter over face!)
+      // - Fast hand waving: full 2nd-order kinematic lead glued tightly to live video!
       function getPredictedHandPoints(hand, nowMs) {
         const lm = hand.lmStage;
         const vels = hand.velocities;
@@ -3067,20 +3215,23 @@
 
         // True end-to-end age = (worker/bitmap pipeline latency) + (time since receive)
         const trueAgeSec = Math.max(0, (nowMs - refTs) / 1000);
-        const leadSec = Math.min(0.055, trueAgeSec * 0.95);
+        const leadSec = Math.min(0.052, trueAgeSec * 0.90);
         if (leadSec < 0.001) return { lm, anchorPt: hand.pose ? hand.pose.anchorPt : null };
 
+        const palmSpeedNorm = (hand.palmSpeedPx || 0) / Math.max(stageWidth, 1);
+        const accelGate = Math.max(0, Math.min(1, (palmSpeedNorm - 0.25) / 0.30));
         const leadSq = leadSec * leadSec;
         const pred = new Array(21);
         for (let i = 0; i < 21; i++) {
           const v = vels[i];
           const spd = Math.hypot(v.vx, v.vy);
           if (spd > 0.09) {
-            // Smooth deadzone ramp (sub-pixel steady when still, full kinematic lead when moving)
             const ramp = Math.min(1, (spd - 0.09) / 0.14);
             const a = accels ? accels[i] : { ax: 0, ay: 0 };
-            const dx = Math.max(-0.10, Math.min(0.10, (v.vx * leadSec + 0.32 * a.ax * leadSq) * ramp));
-            const dy = Math.max(-0.10, Math.min(0.10, (v.vy * leadSec + 0.32 * a.ay * leadSq) * ramp));
+            const axTerm = 0.28 * a.ax * leadSq * accelGate;
+            const ayTerm = 0.28 * a.ay * leadSq * accelGate;
+            const dx = Math.max(-0.09, Math.min(0.09, (v.vx * leadSec + axTerm) * ramp));
+            const dy = Math.max(-0.09, Math.min(0.09, (v.vy * leadSec + ayTerm) * ramp));
             pred[i] = {
               x: Math.max(0, Math.min(1, lm[i].x + dx)),
               y: Math.max(0, Math.min(1, lm[i].y + dy))
@@ -3398,7 +3549,8 @@
 
       btnUndo.addEventListener('click', undoLastString);
       btnClear.addEventListener('click', clearAllStrings);
-      btnDemoPreset.addEventListener('click', loadDemoPreset);
+      btnDemoPreset.addEventListener('click', () => { btnDemoPreset.blur(); loadDemoPreset(); });
+      btnWiiPreset.addEventListener('click', () => { btnWiiPreset.blur(); loadWiiShopPreset(); });
 
       btnSettings.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -3592,6 +3744,8 @@
           clearAllStrings();
         } else if (key === 'h') {
           loadDemoPreset();
+        } else if (key === 'w') {
+          loadWiiShopPreset();
         } else if (e.key === ',') {
           e.preventDefault();
           const isClosed = settingsPopover.classList.toggle('closed');
@@ -3600,8 +3754,10 @@
           e.preventDefault();
           if (state.strings.length > 0) {
             ensureAudio();
+            const isWii = state.activePreset === 'wii-shop' && state.strings.length === WII_SHOP_RIFF.length;
             state.strings.forEach((str, i) => {
-              setTimeout(() => pluckString(str, 0.80, 0.48, 1, 1850, false), i * 38);
+              const delay = isWii ? WII_SHOP_RIFF[i].delayMs : i * 38;
+              setTimeout(() => pluckString(str, 0.80, 0.48, 1, 1850, false), delay);
             });
           }
         } else if (e.key >= '1' && e.key <= '8') {
