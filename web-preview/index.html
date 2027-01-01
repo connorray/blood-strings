@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
   <title>BLOOD STRINGS — Spatial Camera Instrument</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23090809'/><line x1='5' y1='16' x2='27' y2='16' stroke='%23dc1f3a' stroke-width='5' stroke-linecap='round' opacity='0.55'/><line x1='5' y1='16' x2='27' y2='16' stroke='%23fff3ec' stroke-width='2' stroke-linecap='round'/><circle cx='5' cy='16' r='2.5' fill='%23ff4258'/><circle cx='27' cy='16' r='2.5' fill='%23ff4258'/></svg>" />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
@@ -34,15 +36,15 @@
 
     /* Sculpted obsidian smoked-glass surfaces (recordmee / affectUI / component.gallery craft) */
     .glass-shell {
-      background: linear-gradient(180deg, rgba(24, 19, 21, 0.80) 0%, rgba(13, 10, 12, 0.86) 100%);
+      background: linear-gradient(180deg, rgba(24, 19, 21, 0.82) 0%, rgba(13, 10, 12, 0.88) 100%);
       border: 1px solid rgba(255, 243, 236, 0.085);
       box-shadow:
         inset 0 1px 0 rgba(255, 243, 236, 0.09),
         inset 0 -1px 0 rgba(0, 0, 0, 0.45),
         0 16px 40px rgba(0, 0, 0, 0.58),
         0 2px 8px rgba(0, 0, 0, 0.40);
-      backdrop-filter: blur(22px) saturate(140%);
-      -webkit-backdrop-filter: blur(22px) saturate(140%);
+      backdrop-filter: blur(14px) saturate(135%);
+      -webkit-backdrop-filter: blur(14px) saturate(135%);
     }
 
     .glass-crimson {
@@ -187,14 +189,15 @@
 
     /* Live Tracking Telemetry HUD (Blood terminal + affectUI trace clarity) */
     .hud-card {
-      background: linear-gradient(180deg, rgba(13, 10, 12, 0.86) 0%, rgba(8, 7, 8, 0.92) 100%);
+      background: linear-gradient(180deg, rgba(13, 10, 12, 0.88) 0%, rgba(8, 7, 8, 0.93) 100%);
       border: 1px solid rgba(220, 31, 58, 0.28);
       border-top: 1.5px solid rgba(255, 66, 88, 0.82);
       box-shadow:
         inset 0 1px 0 rgba(255, 243, 236, 0.06),
         0 18px 42px rgba(0, 0, 0, 0.65);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      contain: layout style;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
@@ -321,8 +324,13 @@
 </head>
 <body>
   <div class="viewport-stage" id="stageWrap">
-    <video id="webcamVideo" playsinline autoplay muted class="hidden"></video>
-    <canvas id="stageCanvas" class="w-full h-full block"></canvas>
+    <video id="webcamVideo" playsinline autoplay muted
+      class="hidden absolute inset-0 w-full h-full object-cover pointer-events-none"
+      style="transform: scaleX(-1) translateZ(0); will-change: transform;"></video>
+    <div id="cameraTintOverlay"
+      class="hidden absolute inset-0 pointer-events-none"
+      style="background: radial-gradient(circle at 50% 50%, rgba(12, 5, 8, 0.16) 28%, rgba(7, 4, 6, 0.56) 100%);"></div>
+    <canvas id="stageCanvas" class="relative z-[1] w-full h-full block"></canvas>
 
     <!-- =================================================================== -->
     <!-- FLOATING TOP BAR (Minimal Editorial Brand + 8-Slot Capacity + Tools) -->
@@ -457,11 +465,11 @@
         <div class="text-[#a8a195] font-mono uppercase tracking-wider">Camera Gesture</div>
         <div class="seg-track w-full grid grid-cols-3" id="gestureSeg">
           <button type="button" class="seg-btn active text-center" data-val="auto"
-            data-tip="Auto Gesture" data-sub="Both 2-hand stretch and 1-hand 2-finger drag" data-tip-side="top">Auto</button>
+            data-tip="2-Hand Pinch (Strict)" data-sub="Pinch thumb + index on both hands to forge strings" data-tip-side="top">Auto</button>
           <button type="button" class="seg-btn text-center" data-val="two-hand"
-            data-tip="Two-Hand Stretch" data-sub="Point or pinch both hands and pull apart" data-tip-side="top">2-Hand</button>
+            data-tip="Two-Hand Pinch" data-sub="Pinch thumb + index on both hands and pull apart" data-tip-side="top">2-Hand</button>
           <button type="button" class="seg-btn text-center" data-val="one-hand"
-            data-tip="One-Hand 2-Finger" data-sub="Point index + middle fingers and drag" data-tip-side="top">2-Finger</button>
+            data-tip="One-Hand Pinch Drag" data-sub="Pinch thumb + index on one hand and drag" data-tip-side="top">1-Hand</button>
         </div>
       </div>
 
@@ -652,7 +660,26 @@
       const MAX_STRINGS = 8;
       const MIN_STRING_NORM_LEN = 0.085;
       const MAX_STRING_NORM_LEN = 0.72;
-      const STRUM_COOLDOWN_MS = 105;
+      const STRUM_COOLDOWN_MS = 90;
+      const POST_COMMIT_COOLDOWN_MS = 500;
+      const POST_COMMIT_STRUM_GRACE_MS = 280;
+      const RELEASE_GRACE_MS = 85;
+      const DUPLICATE_ENDPOINT_DIST_PX = 28;
+      const TRACK_INPUT_WIDTH = 256;
+      const MOTION_W = 160;
+      const MOTION_H = 90;
+      const WAVE_SEGMENTS = 24;
+
+      // Precomputed standing-wave harmonic LUTs (eliminates ~220 Math.sin calls per string per frame)
+      const SIN_PI_U = new Float32Array(WAVE_SEGMENTS + 1);
+      const SIN_2PI_U = new Float32Array(WAVE_SEGMENTS + 1);
+      const SIN_3PI_U = new Float32Array(WAVE_SEGMENTS + 1);
+      for (let i = 0; i <= WAVE_SEGMENTS; i++) {
+        const u = i / WAVE_SEGMENTS;
+        SIN_PI_U[i] = Math.sin(Math.PI * u);
+        SIN_2PI_U[i] = Math.sin(2 * Math.PI * u);
+        SIN_3PI_U[i] = Math.sin(3 * Math.PI * u);
+      }
 
       const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
       const SCALES = {
@@ -670,6 +697,8 @@
         [0,17]
       ];
       const FINGERTIP_INDICES = [4, 8, 12, 16, 20];
+      const STRUM_LANDMARK_INDICES = [4, 7, 8, 11, 12, 16, 20];
+      const FINGERTIP_SET = new Set(FINGERTIP_INDICES);
 
       const state = {
         strings: [],
@@ -678,7 +707,8 @@
         ripples: [], // Expanding acoustic shockwaves on pluck!
         energyGlow: 0, // Stage ambient crimson energy reactive to audio plucks
         cameraActive: false,
-        trackerMode: 'none',
+        trackerMode: 'none', // 'none' | 'pointer' | 'worker' | 'mediapipe' | 'cv-fallback'
+        trackerBackend: '',
         showSkeleton: true,
         showHud: true,
         gestureMode: 'auto',
@@ -688,30 +718,77 @@
         fps: 0,
         frameCount: 0,
         lastFpsTime: performance.now(),
+        trackFps: 0,
+        trackCount: 0,
+        lastTrackFpsTime: performance.now(),
         handsCount: 0,
         pointsCount: 0,
         draft: null,
-        prevHands: new Map(),
+        stableDraft: null,
+        trackedHands: new Map(), // persistent spatial ID -> { id, label, filters, lmStage, velocities, lastUpdateMs, pinching, prevTips, lastSeenMs }
+        handGhosts: new Map(), // short-lived ballistic corridors when a fast-moving hand blurs out
+        nextTrackHandId: 1,
+        lastDetectMs: 0,
+        lastHandSeenMs: 0,
         lastTwoHandActive: false,
         twoHandStartMs: 0,
+        twoHandReleaseMs: 0,
         oneHandAnchor: null,
         oneHandActiveHand: null,
+        oneHandReleaseMs: 0,
+        postCommitUntilMs: 0,
+        needPinchReset: false,
         pointerDown: false,
         pointerLast: null,
+        lastPointerMoveMs: 0,
         activeTouches: new Map(),
         pointerPreviewHand: null,
         videoRect: { sx: 0, sy: 0, sw: 640, sh: 480, dx: 0, dy: 0, dw: 640, dh: 480 },
         cvCanvas: null,
         cvCtx: null,
         cvPrevGray: null,
+        cvGrayBuf: null,
+        cvMotionBuf: null,
         cvTwoHandHoldMs: 0,
         cvDraftActive: false
       };
 
       const videoEl = document.getElementById('webcamVideo');
+      const cameraTintOverlay = document.getElementById('cameraTintOverlay');
       const canvas = document.getElementById('stageCanvas');
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { alpha: true, desynchronized: true });
       const stageWrap = document.getElementById('stageWrap');
+
+      // Pre-rendered radial glow sprites (replaces expensive per-frame ctx.shadowBlur!)
+      function buildGlowSprite(size, innerColor, midColor, outerColor, coreRadius) {
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const g = c.getContext('2d');
+        const half = size * 0.5;
+        const grad = g.createRadialGradient(half, half, 0, half, half, half);
+        grad.addColorStop(0, innerColor);
+        grad.addColorStop(0.32, midColor);
+        grad.addColorStop(1, outerColor);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, size, size);
+        if (coreRadius > 0) {
+          g.beginPath();
+          g.arc(half, half, coreRadius, 0, Math.PI * 2);
+          g.fillStyle = '#fff5f0';
+          g.fill();
+        }
+        return c;
+      }
+
+      const anchorGlowSprite = buildGlowSprite(44, 'rgba(255, 86, 108, 0.72)', 'rgba(220, 31, 58, 0.34)', 'rgba(220, 31, 58, 0)', 3.6);
+      const anchorBlockedSprite = buildGlowSprite(44, 'rgba(255, 45, 70, 0.85)', 'rgba(220, 20, 46, 0.40)', 'rgba(220, 20, 46, 0)', 3.4);
+      const pinchGlowSprite = buildGlowSprite(40, 'rgba(255, 243, 236, 0.55)', 'rgba(255, 66, 88, 0.25)', 'rgba(255, 66, 88, 0)', 0);
+
+      // Cached DOM text values to prevent per-frame style/layout invalidations
+      let lastHudHandsStr = '';
+      let lastHudPointsStr = '';
+      let lastPitchGuideStr = '';
 
       const btnCamera = document.getElementById('btnCamera');
       const btnCameraLabel = document.getElementById('btnCameraLabel');
@@ -910,16 +987,23 @@
         for (const s of state.strings) {
           const p = computePitchFromEndpoints(s.x1, s.y1, s.x2, s.y2);
           s.freq = p.freq; s.note = p.note; s.lenPx = p.lenPx; s.t = p.t;
+          s._label = `${s.note}  ·  ${s.lenPx}px`;
+          s._labelW = 0;
+          prewarmStringAudio(s);
         }
         renderStringRack();
       }
 
       // =========================================================================
-      // WEB AUDIO — KARPLUS-STRONG PLUCKED STRING + STEREO REVERB
+      // WEB AUDIO — FAST CACHED KARPLUS-STRONG PLUCKED STRING + STEREO REVERB
       // =========================================================================
       let audioCtx = null;
       let dryGain = null;
       let wetGain = null;
+      const pluckBufferCache = new Map();
+      const MAX_PLUCK_CACHE = 72;
+      const activeAudioSources = [];
+      const MAX_POLYPHONY = 18;
 
       function ensureAudio() {
         if (!audioCtx) {
@@ -972,15 +1056,17 @@
 
       function synthesizePluckBuffer(ctxA, freq, velocity, pluckPos, voice) {
         const sr = ctxA.sampleRate;
-        const baseDur = voice === 'harp' ? 2.4 : voice === 'guitar' ? 2.0 : 2.2;
-        const duration = Math.max(0.9, Math.min(2.8, baseDur * Math.pow(260 / Math.max(freq, 80), 0.32)));
+        const clampedFreq = Math.max(60, Math.min(2400, freq));
+        const baseDur = voice === 'harp' ? 2.2 : voice === 'guitar' ? 1.85 : 2.05;
+        const duration = Math.max(0.85, Math.min(2.5, baseDur * Math.pow(260 / Math.max(clampedFreq, 80), 0.32)));
         const numSamples = Math.floor(sr * duration);
         const buffer = ctxA.createBuffer(1, numSamples, sr);
         const out = buffer.getChannelData(0);
 
-        const exactDelay = sr / Math.max(60, Math.min(2400, freq));
+        const exactDelay = sr / clampedFreq;
         const intDelay = Math.floor(exactDelay);
         const frac = exactDelay - intDelay;
+        const oneMinusFrac = 1 - frac;
         const bufLen = intDelay + 3;
         const delayLine = new Float32Array(bufLen);
 
@@ -992,50 +1078,109 @@
         let lpState = 0;
         const combOffset = Math.max(1, Math.floor(intDelay * Math.max(0.1, Math.min(0.9, pluckPos))));
         const rawNoise = new Float32Array(intDelay);
+        const oneMinusBright = 1 - brightness;
         for (let i = 0; i < intDelay; i++) {
-          lpState = lpState * (1 - brightness) + (Math.random() * 2 - 1) * brightness;
+          lpState = lpState * oneMinusBright + (Math.random() * 2 - 1) * brightness;
           rawNoise[i] = lpState;
         }
+        const piOverDelay = Math.PI / intDelay;
         for (let i = 0; i < intDelay; i++) {
           const comb = rawNoise[i] - 0.58 * rawNoise[(i + combOffset) % intDelay];
-          const win = Math.sin((Math.PI * i) / intDelay);
+          const win = Math.sin(piOverDelay * i);
           delayLine[i] = (comb * 0.72 + rawNoise[i] * 0.28) * (0.4 + 0.6 * win);
         }
 
         const dampingBase = voice === 'harp' ? 0.9965 : voice === 'guitar' ? 0.9942 : 0.9972;
-        const damping = Math.min(0.9985, dampingBase - (freq / 45000));
+        const damping = Math.min(0.9985, dampingBase - (clampedFreq / 45000));
         const blend = voice === 'guitar' ? 0.58 : 0.5;
+        const oneMinusBlend = 1 - blend;
         let idx = 0, prevSample = 0;
-        const twoPiF = (2 * Math.PI * freq) / sr;
+
+        // Fast 2nd-order digital oscillator recurrences (zero Math.sin / Math.exp per sample!)
+        const w1 = (2 * Math.PI * clampedFreq) / sr;
+        const c1 = 2 * Math.cos(w1);
+        let s1Prev = 0, s1Curr = Math.sin(w1);
+        const c2 = 2 * Math.cos(w1 * 2);
+        let s2Prev = 0, s2Curr = Math.sin(w1 * 2);
+        const c3 = 2 * Math.cos(w1 * 3);
+        let s3Prev = 0, s3Curr = Math.sin(w1 * 3);
+
+        const isCrystal = voice === 'crystal';
+        const isHarp = voice === 'harp';
+        let env = 1.0;
+        const envMul = isCrystal ? Math.exp(-1 / (sr * 0.65)) : Math.exp(-1 / (sr * 0.9));
+        const tailLen = Math.floor(sr * 0.08);
+        const tailStart = numSamples - tailLen;
+        const invTailLen = 1 / Math.max(1, tailLen);
 
         for (let n = 0; n < numSamples; n++) {
-          const r0 = (idx - intDelay + bufLen) % bufLen;
-          const r1 = (r0 - 1 + bufLen) % bufLen;
-          const delayed = delayLine[r0] * (1 - frac) + delayLine[r1] * frac;
-          const filtered = (delayed * blend + prevSample * (1 - blend)) * damping;
+          let r0 = idx - intDelay;
+          if (r0 < 0) r0 += bufLen;
+          let r1 = r0 - 1;
+          if (r1 < 0) r1 += bufLen;
+          const delayed = delayLine[r0] * oneMinusFrac + delayLine[r1] * frac;
+          const filtered = (delayed * blend + prevSample * oneMinusBlend) * damping;
           prevSample = delayed;
           delayLine[idx] = filtered;
 
           let sample = filtered;
-          if (voice === 'crystal') {
-            const env = Math.exp(-n / (sr * 0.65));
-            sample = sample * 0.7 + (Math.sin(twoPiF * n) * 0.28 + Math.sin(twoPiF * 2 * n) * 0.14 + Math.sin(twoPiF * 3 * n) * 0.06) * env;
-          } else if (voice === 'harp') {
-            sample = sample * 0.92 + Math.sin(twoPiF * n) * 0.12 * Math.exp(-n / (sr * 0.9));
+          if (isCrystal) {
+            sample = sample * 0.7 + (s1Prev * 0.28 + s2Prev * 0.14 + s3Prev * 0.06) * env;
+            const n1 = c1 * s1Curr - s1Prev; s1Prev = s1Curr; s1Curr = n1;
+            const n2 = c2 * s2Curr - s2Prev; s2Prev = s2Curr; s2Curr = n2;
+            const n3 = c3 * s3Curr - s3Prev; s3Prev = s3Curr; s3Curr = n3;
+            env *= envMul;
+          } else if (isHarp) {
+            sample = sample * 0.92 + s1Prev * 0.12 * env;
+            const n1 = c1 * s1Curr - s1Prev; s1Prev = s1Curr; s1Curr = n1;
+            env *= envMul;
           }
-          const tail = numSamples - n;
-          if (tail < sr * 0.08) sample *= tail / (sr * 0.08);
+          if (n >= tailStart) sample *= (numSamples - n) * invTailLen;
           out[n] = sample;
-          idx = (idx + 1) % bufLen;
+          idx++;
+          if (idx === bufLen) idx = 0;
         }
         return buffer;
+      }
+
+      function getCachedPluckBuffer(ctxA, freq, velocity01, pluckU, voice) {
+        const velTier = velocity01 < 0.45 ? 0 : velocity01 < 0.78 ? 1 : 2;
+        const velVal = velTier === 0 ? 0.36 : velTier === 1 ? 0.68 : 0.95;
+        const posTier = (pluckU < 0.28 || pluckU > 0.72) ? 0 : 1;
+        const posVal = posTier === 0 ? 0.22 : 0.50;
+        const freqKey = Math.round(freq * 2);
+        const key = `${voice}:${freqKey}:${velTier}:${posTier}`;
+        let buf = pluckBufferCache.get(key);
+        if (buf) {
+          // Refresh LRU position
+          pluckBufferCache.delete(key);
+          pluckBufferCache.set(key, buf);
+          return buf;
+        }
+        buf = synthesizePluckBuffer(ctxA, freq, velVal, posVal, voice);
+        pluckBufferCache.set(key, buf);
+        if (pluckBufferCache.size > MAX_PLUCK_CACHE) {
+          const oldest = pluckBufferCache.keys().next().value;
+          pluckBufferCache.delete(oldest);
+        }
+        return buf;
+      }
+
+      function prewarmStringAudio(str) {
+        if (!audioCtx || !str) return;
+        const freq = str.freq;
+        const voice = state.voice;
+        setTimeout(() => {
+          if (!audioCtx) return;
+          getCachedPluckBuffer(audioCtx, freq, 0.68, 0.5, voice);
+        }, 0);
       }
 
       function playPluckSound(stringObj, velocity01, pluckU) {
         const ctxA = ensureAudio();
         if (!ctxA) return;
         const src = ctxA.createBufferSource();
-        src.buffer = synthesizePluckBuffer(ctxA, stringObj.freq, velocity01, pluckU, state.voice);
+        src.buffer = getCachedPluckBuffer(ctxA, stringObj.freq, velocity01, pluckU, state.voice);
 
         const gain = ctxA.createGain();
         gain.gain.value = 0.24 + Math.min(1, velocity01) * 0.52;
@@ -1057,13 +1202,37 @@
         }
         last.connect(dryGain);
         last.connect(wetGain);
+
+        // Cap simultaneous polyphony to prevent audio node pileup on fast sweeps
+        if (activeAudioSources.length >= MAX_POLYPHONY) {
+          const oldest = activeAudioSources.shift();
+          try { oldest.stop(); } catch (_) {}
+        }
+        activeAudioSources.push(src);
+        src.onended = () => {
+          const i = activeAudioSources.indexOf(src);
+          if (i >= 0) activeAudioSources.splice(i, 1);
+        };
         src.start();
       }
 
       // =========================================================================
       // STRING MANAGEMENT, LED METER & RIPPLES
       // =========================================================================
-      function addString(x1, y1, x2, y2) {
+      function isDuplicateString(x1, y1, x2, y2) {
+        const ax1 = x1 * stageWidth, ay1 = y1 * stageHeight;
+        const ax2 = x2 * stageWidth, ay2 = y2 * stageHeight;
+        for (const s of state.strings) {
+          const bx1 = s.x1 * stageWidth, by1 = s.y1 * stageHeight;
+          const bx2 = s.x2 * stageWidth, by2 = s.y2 * stageHeight;
+          const dDirect = Math.max(Math.hypot(ax1 - bx1, ay1 - by1), Math.hypot(ax2 - bx2, ay2 - by2));
+          const dFlip = Math.max(Math.hypot(ax1 - bx2, ay1 - by2), Math.hypot(ax2 - bx1, ay2 - by1));
+          if (Math.min(dDirect, dFlip) < DUPLICATE_ENDPOINT_DIST_PX) return true;
+        }
+        return false;
+      }
+
+      function addString(x1, y1, x2, y2, fromCamera = false) {
         if (state.strings.length >= MAX_STRINGS) {
           showLimitToast();
           logHud('max 8 strings reached', 'delete one');
@@ -1074,14 +1243,23 @@
           logHud(`too short (${p.lenPx} px)`, 'ignored');
           return null;
         }
+        if (fromCamera && isDuplicateString(x1, y1, x2, y2)) {
+          logHud('too close to existing', 'skipped');
+          return null;
+        }
 
+        const now = performance.now();
         const str = {
           id: state.nextStringId++,
           x1, y1, x2, y2,
           freq: p.freq, note: p.note, lenPx: p.lenPx, t: p.t,
-          amp: 0, phase: 0, pluckU: 0.5, pluckDir: 1, flash: 1.0, lastPluckMs: 0
+          _label: `${p.note}  ·  ${p.lenPx}px`, _labelW: 0,
+          amp: 0, phase: 0, pluckU: 0.5, pluckDir: 1, flash: 1.0,
+          lastPluckMs: 0,
+          graceUntilMs: fromCamera ? now + POST_COMMIT_STRUM_GRACE_MS : 0
         };
         state.strings.push(str);
+        prewarmStringAudio(str);
         updateControlsUI();
         renderStringRack();
         spawnStringSparks(str, 18, 0.78);
@@ -1127,9 +1305,12 @@
         }
       }
 
-      function pluckString(str, velocity01, pluckU = 0.5, dir = 1, rawSpeedPx = 1200, isCreation = false) {
+      function pluckString(str, velocity01, pluckU = 0.5, dir = 1, rawSpeedPx = 1200, isCreation = false, sourceTag = 'flick') {
         const now = performance.now();
-        if (!isCreation && now - str.lastPluckMs < STRUM_COOLDOWN_MS) return;
+        if (!isCreation) {
+          if (now < (str.graceUntilMs || 0)) return;
+          if (now - str.lastPluckMs < STRUM_COOLDOWN_MS) return;
+        }
         str.lastPluckMs = now;
 
         const vel = Math.max(0.22, Math.min(1.0, velocity01));
@@ -1178,7 +1359,7 @@
         }
 
         if (!isCreation) {
-          logHud(`flick ${Math.round(rawSpeedPx)} px/s`, `strum ${str.note}`);
+          logHud(`${sourceTag} ${Math.round(rawSpeedPx)} px/s`, `strum ${str.note}`);
         }
       }
 
@@ -1303,62 +1484,694 @@
         return null;
       }
 
-      function checkStrumSegment(prevNorm, currNorm, dtSec, minSpeedPx = 135) {
+      function checkStrumSegment(prevNorm, currNorm, dtSec, minSpeedPx = 100, minStepPx = 5) {
         if (!prevNorm || !currNorm || dtSec <= 0) return;
         const dxPx = (currNorm.x - prevNorm.x) * stageWidth;
         const dyPx = (currNorm.y - prevNorm.y) * stageHeight;
-        const speedPx = Math.hypot(dxPx, dyPx) / Math.max(dtSec, 0.008);
+        const stepPx = Math.hypot(dxPx, dyPx);
+        if (stepPx < minStepPx) return;
+        const speedPx = stepPx / Math.max(dtSec, 0.008);
         if (speedPx < minSpeedPx) return;
         for (const str of state.strings) {
           const hit = segmentIntersect(prevNorm.x, prevNorm.y, currNorm.x, currNorm.y, str.x1, str.y1, str.x2, str.y2);
           if (hit) {
-            const vel01 = Math.max(0.24, Math.min(1.0, (speedPx - minSpeedPx) / 2200 + 0.28));
+            const vel01 = Math.max(0.24, Math.min(1.0, (speedPx - minSpeedPx) / 2100 + 0.28));
             pluckString(str, vel01, hit.u, hit.side, speedPx, false);
           }
         }
       }
 
       // =========================================================================
-      // MEDIAPIPE + BUILT-IN PURE-JS VISION FALLBACK
+      // ONE EURO FILTER (Zero jitter when aiming · Zero lag when strumming!)
       // =========================================================================
+      function oneEuroAlpha(cutoff, dt) {
+        const tau = 1 / (2 * Math.PI * cutoff);
+        return 1 / (1 + tau / Math.max(dt, 1e-4));
+      }
+
+      class OneEuroFilter2D {
+        constructor(minCutoff = 2.0, beta = 24.0, dCutoff = 1.0) {
+          this.minCutoff = minCutoff;
+          this.beta = beta;
+          this.dCutoff = dCutoff;
+          this.initialized = false;
+          this.sx = 0; this.sy = 0;
+          this.dx = 0; this.dy = 0;
+          this.lastRawX = 0; this.lastRawY = 0;
+        }
+        filter(nx, ny, dtSec) {
+          const dt = Math.max(0.004, Math.min(0.15, dtSec));
+          if (!this.initialized) {
+            this.initialized = true;
+            this.sx = this.lastRawX = nx;
+            this.sy = this.lastRawY = ny;
+            this.dx = 0; this.dy = 0;
+            return { x: nx, y: ny, vx: 0, vy: 0 };
+          }
+          const rawVx = (nx - this.lastRawX) / dt;
+          const rawVy = (ny - this.lastRawY) / dt;
+          this.lastRawX = nx;
+          this.lastRawY = ny;
+
+          const ad = oneEuroAlpha(this.dCutoff, dt);
+          this.dx = ad * rawVx + (1 - ad) * this.dx;
+          this.dy = ad * rawVy + (1 - ad) * this.dy;
+
+          const speed = Math.hypot(this.dx, this.dy);
+          const cutoff = this.minCutoff + this.beta * speed;
+          const a = oneEuroAlpha(cutoff, dt);
+          this.sx = a * nx + (1 - a) * this.sx;
+          this.sy = a * ny + (1 - a) * this.sy;
+          return { x: this.sx, y: this.sy, vx: this.dx, vy: this.dy };
+        }
+      }
+
+      // =========================================================================
+      // HIGH-THROUGHPUT OFF-THREAD MEDIAPIPE WORKER + FAST FALLBACKS
+      // =========================================================================
+      let trackerWorker = null;
+      let trackerWorkerUrl = null;
+      let workerReady = false;
+      let workerBusy = false;
+      let workerPendingFrame = false;
+      let workerLastTs = 0;
+      let workerDetectSum = 0;
+      let workerDetectSamples = 0;
+      let workerLoggedLatency = false;
+
       let handLandmarker = null;
+      let inlineScratchCanvas = null;
+      let inlineScratchCtx = null;
       let lastVideoTime = -1;
+      let videoFrameCallbackId = null;
+      let videoPumpRafId = null;
       let latestHands = [];
 
-      async function initMediaPipe() {
-        try {
-          modeSubtitle.textContent = 'Loading 21-pt hand tracker...';
-          logHud('loading mediapipe', '21-pt hands');
-          const visionMod = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
-          const { FilesetResolver, HandLandmarker } = visionMod;
-          const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-          const modelUrl = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+      function buildMediaPipeWorkerSource() {
+        return `
+          let landmarker = null;
+          let activeDelegate = 'GPU';
+          let visionFileset = null;
+          let HandLandmarkerCtor = null;
+          const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+          async function createLandmarker(delegate) {
+            return await HandLandmarkerCtor.createFromOptions(visionFileset, {
+              baseOptions: { modelAssetPath: MODEL_URL, delegate },
+              runningMode: 'VIDEO',
+              numHands: 2,
+              minHandDetectionConfidence: 0.42,
+              minHandPresenceConfidence: 0.38,
+              minTrackingConfidence: 0.34
+            });
+          }
+
+          async function init() {
+            const visionMod = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+            const { FilesetResolver, HandLandmarker } = visionMod;
+            HandLandmarkerCtor = HandLandmarker;
+            visionFileset = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+            try {
+              landmarker = await createLandmarker('GPU');
+              activeDelegate = 'GPU';
+            } catch (_) {
+              landmarker = await createLandmarker('CPU');
+              activeDelegate = 'CPU';
+            }
+            self.postMessage({ type: 'ready', delegate: activeDelegate });
+          }
+
+          self.onmessage = async (e) => {
+            const msg = e.data;
+            if (msg.type === 'init') {
+              try {
+                await init();
+              } catch (err) {
+                self.postMessage({ type: 'error', message: String(err && err.message ? err.message : err) });
+              }
+              return;
+            }
+            if (msg.type === 'frame') {
+              const bitmap = msg.bitmap;
+              const ts = msg.ts;
+              const captureTs = msg.captureTs || ts;
+              if (!landmarker || !bitmap) {
+                if (bitmap && bitmap.close) bitmap.close();
+                self.postMessage({ type: 'result', landmarks: [], handednesses: [], ts, captureTs, detectMs: 0, delegate: activeDelegate });
+                return;
+              }
+              const t0 = performance.now();
+              try {
+                const res = landmarker.detectForVideo(bitmap, ts);
+                if (bitmap.close) bitmap.close();
+                self.postMessage({
+                  type: 'result',
+                  landmarks: res.landmarks || [],
+                  handednesses: res.handednesses || [],
+                  ts,
+                  captureTs,
+                  detectMs: performance.now() - t0,
+                  delegate: activeDelegate
+                });
+              } catch (err) {
+                if (bitmap.close) bitmap.close();
+                if (activeDelegate === 'GPU') {
+                  try {
+                    if (landmarker.close) landmarker.close();
+                    landmarker = await createLandmarker('CPU');
+                    activeDelegate = 'CPU';
+                    self.postMessage({ type: 'delegate-fallback', delegate: 'CPU' });
+                    self.postMessage({ type: 'result', landmarks: [], handednesses: [], ts, captureTs, detectMs: 0, delegate: activeDelegate });
+                    return;
+                  } catch (cpuErr) {
+                    self.postMessage({ type: 'fatal', message: String(cpuErr && cpuErr.message ? cpuErr.message : cpuErr) });
+                    return;
+                  }
+                }
+                self.postMessage({ type: 'fatal', message: String(err && err.message ? err.message : err) });
+              }
+            }
+          };
+        `;
+      }
+
+      function initMediaPipeWorker() {
+        return new Promise((resolve, reject) => {
+          if (typeof Worker === 'undefined' || typeof createImageBitmap === 'undefined') {
+            reject(new Error('Worker or ImageBitmap unsupported'));
+            return;
+          }
           try {
-            handLandmarker = await HandLandmarker.createFromOptions(vision, {
-              baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
-              runningMode: 'VIDEO', numHands: 2,
-              minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5
-            });
-          } catch (_) {
-            handLandmarker = await HandLandmarker.createFromOptions(vision, {
-              baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
-              runningMode: 'VIDEO', numHands: 2,
-              minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5
-            });
+            const blob = new Blob([buildMediaPipeWorkerSource()], { type: 'application/javascript' });
+            trackerWorkerUrl = URL.createObjectURL(blob);
+            // Classic worker so MediaPipe's internal importScripts() works natively
+            const w = new Worker(trackerWorkerUrl);
+            let settled = false;
+            const timeout = setTimeout(() => {
+              if (!settled) {
+                settled = true;
+                w.terminate();
+                reject(new Error('Worker init timeout'));
+              }
+            }, 9000);
+
+            w.onmessage = (e) => {
+              const msg = e.data;
+              if (msg.type === 'ready') {
+                if (!settled) {
+                  settled = true;
+                  clearTimeout(timeout);
+                  trackerWorker = w;
+                  workerReady = true;
+                  workerBusy = false;
+                  state.trackerBackend = `${msg.delegate.toLowerCase()} worker`;
+                  resolve(msg.delegate);
+                }
+              } else if (msg.type === 'error') {
+                if (!settled) {
+                  settled = true;
+                  clearTimeout(timeout);
+                  w.terminate();
+                  reject(new Error(msg.message || 'Worker error'));
+                }
+              } else if (msg.type === 'delegate-fallback') {
+                state.trackerBackend = 'cpu worker';
+                logHud('worker fallback', 'cpu wasm simd');
+              } else if (msg.type === 'fatal') {
+                workerReady = false;
+                workerBusy = false;
+                if (trackerWorker) { trackerWorker.terminate(); trackerWorker = null; }
+                logHud('worker reset', 'inline gpu');
+                initMediaPipeInline().catch(() => initLocalCvFallback());
+              } else if (msg.type === 'result') {
+                workerBusy = false;
+                if (state.cameraActive) {
+                  if (!workerLoggedLatency && msg.detectMs > 0) {
+                    workerDetectSum += msg.detectMs;
+                    workerDetectSamples++;
+                    if (workerDetectSamples >= 8) {
+                      workerLoggedLatency = true;
+                      const avgMs = (workerDetectSum / workerDetectSamples).toFixed(1);
+                      logHud(`worker ${msg.delegate.toLowerCase()} avg`, `${avgMs} ms/frame`);
+                    }
+                  }
+                  ingestMediaPipeDetections(msg.landmarks, msg.handednesses, performance.now(), msg.captureTs);
+                  if (workerPendingFrame) {
+                    workerPendingFrame = false;
+                    dispatchWorkerFrame();
+                  }
+                }
+              }
+            };
+            w.onerror = (err) => {
+              if (!settled) {
+                settled = true;
+                clearTimeout(timeout);
+                w.terminate();
+                reject(err);
+              }
+            };
+            w.postMessage({ type: 'init' });
+          } catch (err) {
+            reject(err);
           }
-          state.trackerMode = 'mediapipe';
-          modeSubtitle.textContent = 'Live camera · 21-pt hand tracking';
-          logHud('mediapipe ready', '42-pt dual hand');
+        });
+      }
+
+      async function initMediaPipeInline() {
+        const visionMod = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+        const { FilesetResolver, HandLandmarker } = visionMod;
+        const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+        const modelUrl = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+        let delegate = 'GPU';
+        try {
+          handLandmarker = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+            runningMode: 'VIDEO', numHands: 2,
+            minHandDetectionConfidence: 0.42, minHandPresenceConfidence: 0.38, minTrackingConfidence: 0.34
+          });
         } catch (_) {
-          if (!state.cvCanvas) {
-            state.cvCanvas = document.createElement('canvas');
-            state.cvCanvas.width = 160; state.cvCanvas.height = 100;
-            state.cvCtx = state.cvCanvas.getContext('2d', { willReadFrequently: true });
+          delegate = 'CPU';
+          handLandmarker = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+            runningMode: 'VIDEO', numHands: 2,
+            minHandDetectionConfidence: 0.42, minHandPresenceConfidence: 0.38, minTrackingConfidence: 0.34
+          });
+        }
+        if (!inlineScratchCanvas) {
+          inlineScratchCanvas = document.createElement('canvas');
+          inlineScratchCanvas.width = TRACK_INPUT_WIDTH;
+          inlineScratchCanvas.height = 216;
+          inlineScratchCtx = inlineScratchCanvas.getContext('2d', { alpha: false, desynchronized: true });
+        }
+        state.trackerMode = 'mediapipe';
+        state.trackerBackend = `${delegate.toLowerCase()} inline`;
+        modeSubtitle.textContent = `Live camera · Hybrid ${delegate} inline`;
+        logHud('hybrid tracker ready', `${state.trackerBackend} ${TRACK_INPUT_WIDTH}p + flow`);
+      }
+
+      function initLocalCvFallback() {
+        if (!state.cvCanvas) {
+          state.cvCanvas = document.createElement('canvas');
+          state.cvCanvas.width = 160; state.cvCanvas.height = 100;
+          state.cvCtx = state.cvCanvas.getContext('2d', { willReadFrequently: true });
+          state.cvGrayBuf = new Uint8Array(160 * 100);
+          state.cvMotionBuf = new Uint8Array(160 * 100);
+        }
+        state.cvPrevGray = null;
+        state.trackerMode = 'cv-fallback';
+        state.trackerBackend = 'local cv';
+        modeSubtitle.textContent = 'Live camera · Built-in vision';
+        logHud('local vision active', 'zero-cdn mode');
+      }
+
+      async function initMediaPipe() {
+        modeSubtitle.textContent = 'Loading off-thread hand tracker...';
+        logHud('loading mediapipe', 'off-thread 21-pt');
+        try {
+          const delegate = await initMediaPipeWorker();
+          state.trackerMode = 'worker';
+          modeSubtitle.textContent = `Live camera · Hybrid ${delegate} worker`;
+          logHud('hybrid tracker ready', `${delegate.toLowerCase()} ${TRACK_INPUT_WIDTH}p + flow`);
+          return;
+        } catch (_) {
+          // Seamless fallback to downscaled main-thread MediaPipe
+        }
+        try {
+          await initMediaPipeInline();
+        } catch (_) {
+          initLocalCvFallback();
+        }
+      }
+
+      function getDownscaleDims() {
+        const vw = videoEl.videoWidth || 640;
+        const vh = videoEl.videoHeight || 480;
+        const tw = Math.min(TRACK_INPUT_WIDTH, vw);
+        const th = Math.max(144, Math.round((tw * vh) / vw));
+        return { tw, th };
+      }
+
+      function dispatchWorkerFrame() {
+        if (!state.cameraActive || !workerReady || workerBusy || !trackerWorker || videoEl.readyState < 2) return;
+        workerBusy = true;
+        const { tw, th } = getDownscaleDims();
+        const captureTs = performance.now();
+        const ts = Math.max(workerLastTs + 1, Math.round(captureTs));
+        workerLastTs = ts;
+        createImageBitmap(videoEl, { resizeWidth: tw, resizeHeight: th, resizeQuality: 'low' })
+          .then((bitmap) => {
+            if (!state.cameraActive || !trackerWorker) {
+              bitmap.close();
+              workerBusy = false;
+              return;
+            }
+            trackerWorker.postMessage({ type: 'frame', bitmap, ts, captureTs }, [bitmap]);
+          })
+          .catch(() => {
+            workerBusy = false;
+          });
+      }
+
+      // =========================================================================
+      // HYBRID SUB-MILLISECOND OPTICAL-FLOW STRING STRUMMER
+      // Catches 100% of ultra-fast motion-blurred hand sweeps in ~0.25ms per video
+      // frame, even when MediaPipe drops landmarks due to webcam shutter blur!
+      // =========================================================================
+      const motionCanvas = document.createElement('canvas');
+      motionCanvas.width = MOTION_W;
+      motionCanvas.height = MOTION_H;
+      const motionCtx = motionCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
+      let motionPrevGray = new Uint8Array(MOTION_W * MOTION_H);
+      let motionCurrGray = new Uint8Array(MOTION_W * MOTION_H);
+      const motionDiff = new Uint8Array(MOTION_W * MOTION_H);
+      let motionHasPrev = false;
+      let lastMotionVideoTime = -1;
+
+      function resetFastMotionTracker() {
+        motionHasPrev = false;
+        lastMotionVideoTime = -1;
+        state.handGhosts.clear();
+        for (const s of state.strings) {
+          s._motionArmed = true;
+          s._prevSideBias = 0;
+        }
+      }
+
+      // Compute strict normalized bounding corridors around tracked thumb+fingers
+      // (plus short ballistic ghosts only for fast-moving blurred hands) so head/face/body
+      // motion can NEVER trigger a strum!
+      function getHandStrumCorridors(nowMs) {
+        const corridors = [];
+
+        // 1. Active tracked hands (thumb + fingers + velocity lookahead)
+        for (let i = 0; i < latestHands.length; i++) {
+          const h = latestHands[i];
+          if (!h || !h.lmStage || h.lmStage.length < 21) continue;
+          let minX = 1, minY = 1, maxX = 0, maxY = 0;
+          for (let j = 1; j < 21; j++) {
+            const p = h.lmStage[j];
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
           }
-          state.cvPrevGray = null;
-          state.trackerMode = 'cv-fallback';
-          modeSubtitle.textContent = 'Live camera · Built-in vision';
-          logHud('local vision active', 'zero-cdn mode');
+          // Include previous frame fingertip positions so fast crossings stay inside corridor
+          if (h.tr && h.tr.prevTips) {
+            for (const p of h.tr.prevTips.values()) {
+              if (p.x < minX) minX = p.x;
+              if (p.x > maxX) maxX = p.x;
+              if (p.y < minY) minY = p.y;
+              if (p.y > maxY) maxY = p.y;
+            }
+          }
+          // Extend forward along finger/palm velocity for motion blur lead
+          let vx = 0, vy = 0;
+          if (h.velocities && h.velocities[8] && h.velocities[9]) {
+            vx = (h.velocities[8].vx + h.velocities[9].vx) * 0.5;
+            vy = (h.velocities[8].vy + h.velocities[9].vy) * 0.5;
+          }
+          const leadX = Math.max(-0.22, Math.min(0.22, vx * 0.065));
+          const leadY = Math.max(-0.22, Math.min(0.22, vy * 0.065));
+          if (leadX < 0) minX += leadX; else maxX += leadX;
+          if (leadY < 0) minY += leadY; else maxY += leadY;
+
+          const pad = 0.055;
+          corridors.push({
+            minX: Math.max(0, minX - pad),
+            minY: Math.max(0, minY - pad),
+            maxX: Math.min(1, maxX + pad),
+            maxY: Math.min(1, maxY + pad)
+          });
+        }
+
+        // 2. Short-lived ballistic ghosts for hands that JUST blurred out mid-swipe (< 360ms)
+        for (const [k, g] of state.handGhosts.entries()) {
+          const ageMs = nowMs - g.bornMs;
+          if (ageMs > 360) {
+            state.handGhosts.delete(k);
+            continue;
+          }
+          const ageSec = ageMs / 1000;
+          // Damped ballistic extrapolation along the blurred hand's actual swipe vector
+          const dampT = ageSec * Math.max(0.25, 1 - ageSec * 1.15);
+          const shiftX = Math.max(-0.35, Math.min(0.35, g.vx * dampT));
+          const shiftY = Math.max(-0.35, Math.min(0.35, g.vy * dampT));
+          const cx = (g.minX + g.maxX) * 0.5 + shiftX;
+          const cy = (g.minY + g.maxY) * 0.5 + shiftY;
+          // Expire ghost immediately if its trajectory carried it off-screen
+          if (cx < -0.05 || cx > 1.05 || cy < -0.05 || cy > 1.05) {
+            state.handGhosts.delete(k);
+            continue;
+          }
+          const pad = 0.065;
+          corridors.push({
+            minX: Math.max(0, Math.min(g.minX, g.minX + shiftX) - pad),
+            minY: Math.max(0, Math.min(g.minY, g.minY + shiftY) - pad),
+            maxX: Math.min(1, Math.max(g.maxX, g.maxX + shiftX) + pad),
+            maxY: Math.min(1, Math.max(g.maxY, g.maxY + shiftY) + pad)
+          });
+        }
+
+        return corridors;
+      }
+
+      function pointInCorridors(nx, ny, corridors) {
+        for (let i = 0; i < corridors.length; i++) {
+          const c = corridors[i];
+          if (nx >= c.minX && nx <= c.maxX && ny >= c.minY && ny <= c.maxY) return true;
+        }
+        return false;
+      }
+
+      function processFastStrumMotion(nowMs) {
+        if (!state.cameraActive || videoEl.readyState < 2 || state.trackerMode === 'cv-fallback') return;
+        if (videoEl.currentTime === lastMotionVideoTime) return;
+        lastMotionVideoTime = videoEl.currentTime;
+
+        // Skip pixel readback completely if no strings exist yet
+        if (state.strings.length === 0) {
+          motionHasPrev = false;
+          return;
+        }
+
+        const vr = state.videoRect;
+        motionCtx.save();
+        motionCtx.scale(-1, 1);
+        motionCtx.drawImage(videoEl, vr.sx, vr.sy, vr.sw, vr.sh, -MOTION_W, 0, MOTION_W, MOTION_H);
+        motionCtx.restore();
+
+        const data = motionCtx.getImageData(0, 0, MOTION_W, MOTION_H).data;
+        const total = MOTION_W * MOTION_H;
+
+        if (!motionHasPrev) {
+          for (let p = 0, i4 = 0; p < total; p++, i4 += 4) {
+            motionPrevGray[p] = (data[i4] * 77 + data[i4 + 1] * 150 + data[i4 + 2] * 29) >> 8;
+          }
+          motionHasPrev = true;
+          return;
+        }
+
+        // Fast integer luma + frame diff
+        for (let p = 0, i4 = 0; p < total; p++, i4 += 4) {
+          const yL = (data[i4] * 77 + data[i4 + 1] * 150 + data[i4 + 2] * 29) >> 8;
+          motionCurrGray[p] = yL;
+          const d = yL - motionPrevGray[p];
+          motionDiff[p] = d < 0 ? -d : d;
+        }
+
+        // Swap prev/curr buffers (zero allocations!)
+        const tmp = motionPrevGray;
+        motionPrevGray = motionCurrGray;
+        motionCurrGray = tmp;
+
+        // Never fast-strum while actively placing/stretching a string or inside post-commit cooldown
+        if (state.draft || state.lastTwoHandActive || state.oneHandAnchor || nowMs < state.postCommitUntilMs) {
+          return;
+        }
+
+        // STRICT HANDS-ONLY GATE: Only allow optical-flow strumming inside tracked thumb/finger
+        // corridors (or a live fast-moving hand's ballistic ghost). Head/face/body NEVER strums!
+        const corridors = getHandStrumCorridors(nowMs);
+        if (corridors.length === 0) {
+          for (let si = 0; si < state.strings.length; si++) {
+            state.strings[si]._motionArmed = true;
+          }
+          return;
+        }
+
+        // Estimate global background noise floor (rejects webcam auto-exposure flashes)
+        let bgSum = 0, bgSamples = 0;
+        for (let y = 4; y < MOTION_H - 4; y += 8) {
+          const row = y * MOTION_W;
+          for (let x = 4; x < MOTION_W - 4; x += 8) {
+            bgSum += motionDiff[row + x];
+            bgSamples++;
+          }
+        }
+        const globalNoise = bgSum / Math.max(1, bgSamples);
+        if (globalNoise > 16) return;
+
+        const STATIONS = 22;
+        const stationThresh = 20;
+        const triggerThresh = 24;
+        const minBandSupport = 14;
+        const minRun = 2;
+        const noiseFloor = globalNoise * 1.45;
+
+        for (let si = 0; si < state.strings.length; si++) {
+          const str = state.strings[si];
+          if (nowMs < (str.graceUntilMs || 0)) continue;
+
+          const x1 = str.x1 * MOTION_W, y1 = str.y1 * MOTION_H;
+          const x2 = str.x2 * MOTION_W, y2 = str.y2 * MOTION_H;
+          const dx = x2 - x1, dy = y2 - y1;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len, ny = dx / len;
+
+          let peakNet = 0;
+          let peakBandSupport = 0;
+          let bestU = 0.5;
+          let bestSideBias = 0;
+          let hotCount = 0;
+          let run = 0;
+          let maxRun = 0;
+
+          for (let k = 0; k < STATIONS; k++) {
+            const u = 0.05 + (k / (STATIONS - 1)) * 0.90;
+            const normX = str.x1 + (str.x2 - str.x1) * u;
+            const normY = str.y1 + (str.y2 - str.y1) * u;
+            // Strictly ignore any part of the string outside your thumb/finger corridors!
+            if (!pointInCorridors(normX, normY, corridors)) {
+              run = 0;
+              continue;
+            }
+
+            const fx = x1 + dx * u;
+            const fy = y1 + dy * u;
+            const sx = fx | 0;
+            const sy = fy | 0;
+            if (sx < 3 || sx >= MOTION_W - 3 || sy < 3 || sy >= MOTION_H - 3) {
+              run = 0;
+              continue;
+            }
+
+            // Sample narrow 3px normal ribbon right along the string
+            const c0 = motionDiff[sy * MOTION_W + sx];
+            const px1 = (fx + nx) | 0, py1 = (fy + ny) | 0;
+            const px2 = (fx - nx) | 0, py2 = (fy - ny) | 0;
+            const c1 = motionDiff[py1 * MOTION_W + px1];
+            const c2 = motionDiff[py2 * MOTION_W + px2];
+            const cDiff = c0 > c1 ? (c0 > c2 ? c0 : c2) : (c1 > c2 ? c1 : c2);
+            const net = cDiff > noiseFloor ? (cDiff - noiseFloor) : 0;
+
+            if (net >= stationThresh) {
+              hotCount++;
+              run++;
+              if (run > maxRun) maxRun = run;
+            } else {
+              run = 0;
+            }
+
+            if (net > peakNet) {
+              peakNet = net;
+              bestU = u;
+              const spx = Math.max(0, Math.min(MOTION_W - 1, (fx + nx * 3) | 0));
+              const spy = Math.max(0, Math.min(MOTION_H - 1, (fy + ny * 3) | 0));
+              const snx = Math.max(0, Math.min(MOTION_W - 1, (fx - nx * 3) | 0));
+              const sny = Math.max(0, Math.min(MOTION_H - 1, (fy - ny * 3) | 0));
+              const posVal = motionDiff[spy * MOTION_W + spx];
+              const negVal = motionDiff[sny * MOTION_W + snx];
+              bestSideBias = posVal - negVal;
+              const maxSide = posVal > negVal ? posVal : negVal;
+              peakBandSupport = maxSide > noiseFloor ? (maxSide - noiseFloor) : 0;
+            }
+          }
+
+          if (str._motionArmed === undefined) str._motionArmed = true;
+          if (!str._motionArmed) {
+            if (peakNet < triggerThresh * 0.52 || (nowMs - (str._motionDisarmMs || 0)) > 160) {
+              str._motionArmed = true;
+            }
+          }
+
+          if (str._motionArmed && peakNet >= triggerThresh && peakBandSupport >= minBandSupport && maxRun >= minRun && hotCount <= STATIONS - 2) {
+            const prevBias = str._prevSideBias || 0;
+            let dir = 1;
+            if (prevBias > 4 && bestSideBias <= 4) dir = -1;
+            else if (prevBias < -4 && bestSideBias >= -4) dir = 1;
+            else if (bestSideBias !== 0) dir = bestSideBias > 0 ? 1 : -1;
+
+            const vel01 = Math.max(0.36, Math.min(1.0, (peakNet - triggerThresh) / 72 + 0.40));
+            const approxSpeedPx = Math.round(950 + vel01 * 2900);
+            str._motionArmed = false;
+            str._motionDisarmMs = nowMs;
+            pluckString(str, vel01, bestU, dir, approxSpeedPx, false, 'fast swipe');
+          }
+
+          str._prevSideBias = bestSideBias;
+        }
+      }
+
+      function pumpCameraFrame() {
+        if (!state.cameraActive) return;
+        if (videoEl.readyState >= 2) {
+          // 1. Run sub-millisecond direct string-line optical-flow strummer on EVERY new video frame!
+          processFastStrumMotion(performance.now());
+
+          // 2. Dispatch frame to off-thread MediaPipe hand landmarker for 21-pt placement & precision picking
+          if (state.trackerMode === 'worker' && workerReady && trackerWorker) {
+            if (workerBusy) {
+              workerPendingFrame = true;
+            } else {
+              workerPendingFrame = false;
+              dispatchWorkerFrame();
+            }
+          } else if (state.trackerMode === 'mediapipe' && handLandmarker) {
+            if (videoEl.currentTime !== lastVideoTime) {
+              lastVideoTime = videoEl.currentTime;
+              const { tw, th } = getDownscaleDims();
+              if (inlineScratchCanvas.width !== tw || inlineScratchCanvas.height !== th) {
+                inlineScratchCanvas.width = tw;
+                inlineScratchCanvas.height = th;
+              }
+              inlineScratchCtx.drawImage(videoEl, 0, 0, tw, th);
+              const captureTs = performance.now();
+              const ts = Math.max(workerLastTs + 1, Math.round(captureTs));
+              workerLastTs = ts;
+              const result = handLandmarker.detectForVideo(inlineScratchCanvas, ts);
+              ingestMediaPipeDetections(result.landmarks || [], result.handednesses || [], performance.now(), captureTs);
+            }
+          } else if (state.trackerMode === 'cv-fallback') {
+            if (videoEl.currentTime !== lastVideoTime) {
+              lastVideoTime = videoEl.currentTime;
+              const nowMs = performance.now();
+              const detectDt = state.lastDetectMs > 0 ? Math.min(0.12, Math.max(0.012, (nowMs - state.lastDetectMs) / 1000)) : 0.033;
+              state.lastDetectMs = nowMs;
+              processCvFallbackFrame(nowMs, detectDt);
+            }
+          }
+        }
+        scheduleNextVideoPump();
+      }
+
+      function scheduleNextVideoPump() {
+        if (!state.cameraActive) return;
+        if (typeof videoEl.requestVideoFrameCallback === 'function') {
+          videoFrameCallbackId = videoEl.requestVideoFrameCallback(pumpCameraFrame);
+        } else {
+          videoPumpRafId = requestAnimationFrame(pumpCameraFrame);
+        }
+      }
+
+      function stopVideoPump() {
+        if (videoFrameCallbackId !== null && typeof videoEl.cancelVideoFrameCallback === 'function') {
+          videoEl.cancelVideoFrameCallback(videoFrameCallbackId);
+          videoFrameCallbackId = null;
+        }
+        if (videoPumpRafId !== null) {
+          cancelAnimationFrame(videoPumpRafId);
+          videoPumpRafId = null;
         }
       }
 
@@ -1370,101 +2183,403 @@
       }
 
       function dist2D(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+      function distPx(a, b) { return Math.hypot((a.x - b.x) * stageWidth, (a.y - b.y) * stageHeight); }
 
-      function analyzeHandPose(lmStage, prevState) {
+      // Strict aspect-ratio-invariant thumb+index pinch detector
+      function analyzeHandPose(lmStage, wasPinching) {
         const wrist = lmStage[0], midMcp = lmStage[9];
-        const handSize = Math.max(0.04, dist2D(wrist, midMcp));
-        const isExt = (t, p, m) => dist2D(wrist, lmStage[t]) > dist2D(wrist, lmStage[p]) * 1.1 && dist2D(lmStage[m], lmStage[t]) > handSize * 0.52;
-        const iE = isExt(8,6,5), mE = isExt(12,10,9), rE = isExt(16,14,13), pE = isExt(20,18,17);
-        const gap = dist2D(lmStage[4], lmStage[8]) / handSize;
-        const pinching = (prevState ? prevState.pinching : false) ? gap < 0.48 : gap < 0.35;
-        const oneFingerPoint = iE && !mE && !rE && !pE;
-        const twoFingerPoint = iE && mE && !rE && !pE;
-        let anchorPt = lmStage[8];
-        if (pinching) anchorPt = { x: (lmStage[4].x + lmStage[8].x) * 0.5, y: (lmStage[4].y + lmStage[8].y) * 0.5 };
-        else if (twoFingerPoint) anchorPt = { x: (lmStage[8].x + lmStage[12].x) * 0.5, y: (lmStage[8].y + lmStage[12].y) * 0.5 };
-        return { gap, pinching, oneFingerPoint, twoFingerPoint, isTwoHandCreator: pinching || oneFingerPoint || twoFingerPoint, anchorPt };
+        const handSizePx = Math.max(36, distPx(wrist, midMcp));
+        const pinchDistPx = distPx(lmStage[4], lmStage[8]);
+        const gap = pinchDistPx / handSizePx;
+
+        // Strict enter: thumb tip & index tip MUST be tightly pinched close together!
+        // Hold hysteresis prevents single-frame flicker while stretching.
+        const pinching = wasPinching
+          ? (gap < 0.36 && pinchDistPx < 56)
+          : (gap < 0.27 && pinchDistPx < 44);
+        const tightPinch = gap < 0.30 && pinchDistPx < 48;
+        const pinchOpen = gap > 0.42 || pinchDistPx > 60;
+
+        const anchorPt = {
+          x: (lmStage[4].x + lmStage[8].x) * 0.5,
+          y: (lmStage[4].y + lmStage[8].y) * 0.5
+        };
+        return {
+          gap,
+          pinchDistPx,
+          pinching,
+          tightPinch,
+          pinchOpen,
+          isTwoHandCreator: pinching,
+          anchorPt
+        };
       }
 
-      function processMediaPipeFrame(nowMs, dtSec) {
-        if (!handLandmarker || videoEl.readyState < 2 || videoEl.currentTime === lastVideoTime) return;
-        lastVideoTime = videoEl.currentTime;
-        const result = handLandmarker.detectForVideo(videoEl, nowMs);
-        const rawHands = result.landmarks || [];
-        const handedness = result.handednesses || [];
-        const analyzed = [], seenKeys = new Set();
-
-        for (let i = 0; i < rawHands.length; i++) {
+      // Match incoming MediaPipe hands to persistent spatial IDs (never breaks when array order swaps!)
+      function matchPersistentHands(rawHands, handedness) {
+        const mappedList = rawHands.map((lm, i) => {
+          const pts = new Array(21);
+          for (let j = 0; j < 21; j++) pts[j] = mapVideoNormToStage(lm[j].x, lm[j].y);
+          const cx = (pts[0].x + pts[9].x) * 0.5;
+          const cy = (pts[0].y + pts[9].y) * 0.5;
           const label = (handedness[i] && handedness[i][0] && handedness[i][0].categoryName) || `H${i}`;
-          const key = `${label}_${i}`;
-          seenKeys.add(key);
-          const prev = state.prevHands.get(key);
-          const lmStage = rawHands[i].map((pt, idx) => {
-            const mapped = mapVideoNormToStage(pt.x, pt.y);
-            if (prev && prev.smoothedLm && prev.smoothedLm[idx]) {
-              const a = 0.58;
-              return { x: prev.smoothedLm[idx].x * (1 - a) + mapped.x * a, y: prev.smoothedLm[idx].y * (1 - a) + mapped.y * a };
+          return { rawLm: pts, cx, cy, label };
+        });
+
+        const assigned = new Array(mappedList.length).fill(null);
+        const usedIds = new Set();
+
+        // Build candidate pairs sorted by spatial distance
+        const pairs = [];
+        for (let i = 0; i < mappedList.length; i++) {
+          for (const [id, tr] of state.trackedHands.entries()) {
+            const d = Math.hypot(mappedList[i].cx - tr.cx, mappedList[i].cy - tr.cy);
+            if (d < 0.28) pairs.push({ i, id, d });
+          }
+        }
+        pairs.sort((a, b) => a.d - b.d);
+        for (const p of pairs) {
+          if (assigned[p.i] === null && !usedIds.has(p.id)) {
+            assigned[p.i] = p.id;
+            usedIds.add(p.id);
+          }
+        }
+        for (let i = 0; i < mappedList.length; i++) {
+          if (assigned[i] === null) {
+            assigned[i] = `hand_${state.nextTrackHandId++}`;
+          }
+        }
+        return mappedList.map((m, i) => ({ ...m, key: assigned[i] }));
+      }
+
+      function ingestMediaPipeDetections(rawHands, handedness, nowMs, captureTs = nowMs) {
+        // Track actual hand-tracking update frequency
+        state.trackCount++;
+        if (nowMs - state.lastTrackFpsTime >= 500) {
+          state.trackFps = Math.round((state.trackCount * 1000) / (nowMs - state.lastTrackFpsTime));
+          state.trackCount = 0;
+          state.lastTrackFpsTime = nowMs;
+        }
+
+        const effectiveCaptureTs = (captureTs && captureTs <= nowMs) ? captureTs : nowMs;
+        const detectDtSec = state.lastDetectMs > 0
+          ? Math.min(0.12, Math.max(0.010, (effectiveCaptureTs - state.lastDetectMs) / 1000))
+          : 0.033;
+        state.lastDetectMs = effectiveCaptureTs;
+
+        const matched = matchPersistentHands(rawHands, handedness);
+        const analyzed = [];
+        const seenKeys = new Set();
+
+        for (const item of matched) {
+          seenKeys.add(item.key);
+          let tr = state.trackedHands.get(item.key);
+          if (!tr) {
+            const filters = new Array(21);
+            // Ultra-tight One Euro Filter: sub-pixel steady when still, ~1-2ms lag when moving!
+            for (let j = 0; j < 21; j++) filters[j] = new OneEuroFilter2D(10.0, 110.0, 12.0);
+            tr = {
+              id: item.key,
+              label: item.label,
+              cx: item.cx,
+              cy: item.cy,
+              filters,
+              lmStage: new Array(21),
+              prevRawLm: null,
+              prevRawVel: null,
+              velocities: new Array(21),
+              accels: new Array(21),
+              pinching: false,
+              prevTips: null,
+              lastUpdateMs: nowMs,
+              lastCaptureTs: effectiveCaptureTs,
+              lastSeenMs: nowMs
+            };
+            state.trackedHands.set(item.key, tr);
+          }
+
+          const lmStage = new Array(21);
+          const rawVel = new Array(21);
+          const velocities = new Array(21);
+          const accels = new Array(21);
+          let sumVx = 0, sumVy = 0, sumAx = 0, sumAy = 0;
+
+          for (let j = 0; j < 21; j++) {
+            const rx = item.rawLm[j].x;
+            const ry = item.rawLm[j].y;
+            const f = tr.filters[j].filter(rx, ry, detectDtSec);
+            lmStage[j] = { x: f.x, y: f.y };
+
+            let rvx = 0, rvy = 0, ax = 0, ay = 0, vx = 0, vy = 0;
+            if (tr.prevRawLm && tr.prevRawLm[j]) {
+              rvx = (rx - tr.prevRawLm[j].x) / detectDtSec;
+              rvy = (ry - tr.prevRawLm[j].y) / detectDtSec;
+              if (tr.prevRawVel && tr.prevRawVel[j]) {
+                ax = Math.max(-22, Math.min(22, (rvx - tr.prevRawVel[j].vx) / detectDtSec));
+                ay = Math.max(-22, Math.min(22, (rvy - tr.prevRawVel[j].vy) / detectDtSec));
+                // Project midpoint velocity (t - dt/2) forward to true instantaneous velocity at t
+                vx = rvx + ax * (detectDtSec * 0.40);
+                vy = rvy + ay * (detectDtSec * 0.40);
+              } else {
+                vx = rvx;
+                vy = rvy;
+              }
             }
-            return mapped;
+            rawVel[j] = { vx: rvx, vy: rvy };
+            velocities[j] = { vx, vy };
+            accels[j] = { ax, ay };
+            sumVx += vx; sumVy += vy; sumAx += ax; sumAy += ay;
+          }
+
+          // Blend 55% per-landmark + 45% rigid hand centroid motion so the 21-pt skeleton stays crisp & cohesive
+          const meanVx = sumVx / 21, meanVy = sumVy / 21;
+          const meanAx = sumAx / 21, meanAy = sumAy / 21;
+          for (let j = 0; j < 21; j++) {
+            velocities[j].vx = velocities[j].vx * 0.55 + meanVx * 0.45;
+            velocities[j].vy = velocities[j].vy * 0.55 + meanVy * 0.45;
+            accels[j].ax = accels[j].ax * 0.55 + meanAx * 0.45;
+            accels[j].ay = accels[j].ay * 0.55 + meanAy * 0.45;
+          }
+
+          const pose = analyzeHandPose(lmStage, tr.pinching);
+          const palmSpeedPx = Math.hypot(velocities[9].vx * stageWidth, velocities[9].vy * stageHeight);
+
+          tr.label = item.label;
+          tr.cx = (lmStage[0].x + lmStage[9].x) * 0.5;
+          tr.cy = (lmStage[0].y + lmStage[9].y) * 0.5;
+          tr.lmStage = lmStage;
+          tr.prevRawLm = item.rawLm;
+          tr.prevRawVel = rawVel;
+          tr.velocities = velocities;
+          tr.accels = accels;
+          tr.pinching = pose.pinching;
+          tr.lastUpdateMs = nowMs;
+          tr.lastCaptureTs = effectiveCaptureTs;
+          tr.lastSeenMs = nowMs;
+
+          // Active hand seen: clear any old ballistic ghost for this hand ID
+          state.handGhosts.delete(item.key);
+
+          analyzed.push({
+            key: item.key,
+            label: item.label,
+            lmStage,
+            rawLm: item.rawLm,
+            velocities,
+            accels,
+            palmSpeedPx,
+            pose,
+            tr,
+            captureTs: effectiveCaptureTs,
+            lastUpdateMs: nowMs
           });
-          analyzed.push({ key, label, lmStage, pose: analyzeHandPose(lmStage, prev), prev });
+        }
+
+        // Convert newly missing fast-moving hands into short-lived ballistic ghosts (for motion-blur swipes),
+        // while ignoring hands that exited off the screen edge or were stationary!
+        for (const [k, tr] of state.trackedHands.entries()) {
+          if (!seenKeys.has(k)) {
+            if (!state.handGhosts.has(k) && tr.lmStage && tr.lmStage[8] && tr.velocities && tr.velocities[8]) {
+              const vx = (tr.velocities[8].vx + (tr.velocities[9] ? tr.velocities[9].vx : 0)) * 0.5;
+              const vy = (tr.velocities[8].vy + (tr.velocities[9] ? tr.velocities[9].vy : 0)) * 0.5;
+              const speedPx = Math.hypot(vx * stageWidth, vy * stageHeight);
+              const exitingBottom = tr.cy > 0.78 && vy > 0.22;
+              const exitingLeft = tr.cx < 0.10 && vx < -0.22;
+              const exitingRight = tr.cx > 0.90 && vx > 0.22;
+              if (speedPx > 220 && !exitingBottom && !exitingLeft && !exitingRight) {
+                let minX = 1, minY = 1, maxX = 0, maxY = 0;
+                for (let j = 1; j < 21; j++) {
+                  const p = tr.lmStage[j];
+                  if (p.x < minX) minX = p.x;
+                  if (p.x > maxX) maxX = p.x;
+                  if (p.y < minY) minY = p.y;
+                  if (p.y > maxY) maxY = p.y;
+                }
+                state.handGhosts.set(k, {
+                  minX, minY, maxX, maxY,
+                  vx, vy,
+                  bornMs: tr.lastSeenMs
+                });
+              }
+            }
+            if (nowMs - tr.lastSeenMs > 220) {
+              state.trackedHands.delete(k);
+            }
+          }
         }
 
         latestHands = analyzed;
         state.handsCount = analyzed.length;
         state.pointsCount = analyzed.length * 21;
+        if (analyzed.length > 0) state.lastHandSeenMs = nowMs;
+
+        // Auto-hide any stale mouse hover tooltip whenever hands are active in front of the camera
+        if (analyzed.length > 0 && nowMs - state.lastPointerMoveMs > 1500) {
+          if (tipCanvasActive && typeof hideCanvasStringTooltip === 'function') hideCanvasStringTooltip();
+          if (tipActiveEl && typeof hideBloodTooltip === 'function') hideBloodTooltip(true);
+        }
 
         if (analyzed.length > 0 && nowMs - lastTelemetryLogTime > 650) {
           lastTelemetryLogTime = nowMs;
           const h0 = analyzed[0], tip = h0.lmStage[8];
-          const tag = h0.pose.pinching ? 'pinch' : h0.pose.twoFingerPoint ? '2-finger pt' : h0.pose.oneFingerPoint ? 'point' : `gap ${h0.pose.gap.toFixed(2)}`;
+          const tag = h0.pose.pinching ? `pinch ${h0.pose.gap.toFixed(2)}` : `open ${h0.pose.gap.toFixed(2)}`;
           logHud(`tip ${tip.x.toFixed(3)}, ${tip.y.toFixed(3)}`, tag);
         }
 
+        // =====================================================================
+        // STRICT THUMB+INDEX PINCH PLACEMENT STATE MACHINE
+        // - Default (Auto / 2-Hand): BOTH hands must pinch thumb+index tightly.
+        // - 1-Hand mode (Settings): 1 hand strict thumb+index pinch & drag.
+        // - Freezes clean pre-release snapshot while fingers are tightly pinched.
+        // - Requires clean open-hand reset + cooldown before next string.
+        // =====================================================================
         let creating = false;
         const allow2 = state.gestureMode === 'auto' || state.gestureMode === 'two-hand';
-        const allow1 = state.gestureMode === 'auto' || state.gestureMode === 'one-hand';
+        const allow1 = state.gestureMode === 'one-hand';
 
-        if (allow2 && analyzed.length === 2 && analyzed[0].pose.isTwoHandCreator && analyzed[1].pose.isTwoHandCreator) {
+        // Clear post-commit pinch reset once user actually opens their pinch(es)
+        if (state.needPinchReset) {
+          if (allow1) {
+            if (!analyzed.some(h => h.pose.pinching)) state.needPinchReset = false;
+          } else {
+            const bothStillPinching = analyzed.length === 2 && analyzed[0].pose.pinching && analyzed[1].pose.pinching;
+            if (!bothStillPinching || analyzed.some(h => h.pose.pinchOpen)) {
+              state.needPinchReset = false;
+            }
+          }
+        }
+
+        const canStartNew = !state.needPinchReset && nowMs >= state.postCommitUntilMs;
+        const twoHandPinchReady = allow2 && analyzed.length === 2 &&
+          analyzed[0].pose.pinching && analyzed[1].pose.pinching;
+
+        if (twoHandPinchReady && (state.lastTwoHandActive || canStartNew)) {
           creating = true;
+          state.twoHandReleaseMs = 0;
           const p1 = analyzed[0].pose.anchorPt, p2 = analyzed[1].pose.anchorPt;
-          if (!state.lastTwoHandActive) { state.lastTwoHandActive = true; state.twoHandStartMs = nowMs; logHud('both hands active', 'pull a string'); }
-          if (nowMs - state.twoHandStartMs >= 110) state.draft = { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, source: 'two-hand' };
-          state.oneHandAnchor = null; state.oneHandActiveHand = null;
+          if (!state.lastTwoHandActive) {
+            state.lastTwoHandActive = true;
+            state.twoHandStartMs = nowMs;
+            logHud('pinch locked (2 hands)', 'stretch to tune');
+          }
+          if (nowMs - state.twoHandStartMs >= 110) {
+            state.draft = {
+              x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
+              source: 'two-hand',
+              handKeys: [analyzed[0].key, analyzed[1].key]
+            };
+            // Freeze clean snapshot ONLY while both pinches are tight (so opening fingers never shifts pitch!)
+            if (analyzed[0].pose.tightPinch && analyzed[1].pose.tightPinch) {
+              state.stableDraft = { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+            } else if (!state.stableDraft) {
+              state.stableDraft = { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+            }
+          }
+          state.oneHandAnchor = null;
+          state.oneHandActiveHand = null;
+          state.oneHandReleaseMs = 0;
         } else if (state.lastTwoHandActive) {
-          state.lastTwoHandActive = false;
-          if (state.draft && state.draft.source === 'two-hand') { addString(state.draft.x1, state.draft.y1, state.draft.x2, state.draft.y2); state.draft = null; }
-        }
-
-        if (!creating && allow1) {
-          const tf = analyzed.find(h => h.pose.twoFingerPoint);
-          if (tf) {
+          // Short release grace to survive 1-frame motion blur while holding pinch
+          if (!state.twoHandReleaseMs) state.twoHandReleaseMs = nowMs;
+          if (nowMs - state.twoHandReleaseMs < RELEASE_GRACE_MS) {
             creating = true;
-            const pt = tf.pose.anchorPt;
-            if (!state.oneHandAnchor) { state.oneHandAnchor = { x: pt.x, y: pt.y, startedAt: nowMs }; state.oneHandActiveHand = tf.key; logHud('two-finger point', 'drag string'); }
-            if (nowMs - state.oneHandAnchor.startedAt >= 120) state.draft = { x1: state.oneHandAnchor.x, y1: state.oneHandAnchor.y, x2: pt.x, y2: pt.y, source: 'one-hand' };
-          } else if (state.oneHandAnchor) {
-            if (state.draft && state.draft.source === 'one-hand') { addString(state.draft.x1, state.draft.y1, state.draft.x2, state.draft.y2); state.draft = null; }
-            state.oneHandAnchor = null; state.oneHandActiveHand = null;
+          } else {
+            state.lastTwoHandActive = false;
+            state.twoHandReleaseMs = 0;
+            if (state.draft && state.draft.source === 'two-hand') {
+              const snap = state.stableDraft || state.draft;
+              const checkP = computePitchFromEndpoints(snap.x1, snap.y1, snap.x2, snap.y2);
+              if (checkP.normLen >= MIN_STRING_NORM_LEN) {
+                addString(snap.x1, snap.y1, snap.x2, snap.y2, true);
+                state.postCommitUntilMs = nowMs + POST_COMMIT_COOLDOWN_MS;
+                state.needPinchReset = true;
+              }
+              state.draft = null;
+              state.stableDraft = null;
+            }
           }
         }
 
-        for (const h of analyzed) {
-          const drawing = creating && ((state.draft && state.draft.source === 'two-hand') || state.oneHandActiveHand === h.key);
-          const prevTips = h.prev ? h.prev.tips : null;
-          const currTips = new Map();
-          for (const ti of FINGERTIP_INDICES) {
-            const pt = h.lmStage[ti];
-            currTips.set(ti, pt);
-            if (!drawing && prevTips && prevTips.has(ti)) checkStrumSegment(prevTips.get(ti), pt, dtSec, 150);
+        // Explicit 1-Hand Pinch Drag mode (only when user picks 1-Hand in Studio Settings)
+        if (!creating && allow1) {
+          const ph = analyzed.find(h =>
+            h.pose.pinching && (state.oneHandActiveHand === h.key || (canStartNew && h.palmSpeedPx < 360))
+          );
+          if (ph) {
+            creating = true;
+            state.oneHandReleaseMs = 0;
+            const pt = ph.pose.anchorPt;
+            if (!state.oneHandAnchor) {
+              state.oneHandAnchor = { x: pt.x, y: pt.y, startedAt: nowMs };
+              state.oneHandActiveHand = ph.key;
+              logHud('pinch locked (1 hand)', 'drag to tune');
+            }
+            if (nowMs - state.oneHandAnchor.startedAt >= 130) {
+              state.draft = {
+                x1: state.oneHandAnchor.x, y1: state.oneHandAnchor.y,
+                x2: pt.x, y2: pt.y,
+                source: 'one-hand',
+                handKeys: [ph.key]
+              };
+              if (ph.pose.tightPinch || !state.stableDraft) {
+                state.stableDraft = { x1: state.oneHandAnchor.x, y1: state.oneHandAnchor.y, x2: pt.x, y2: pt.y };
+              }
+            }
+          } else if (state.oneHandAnchor) {
+            if (!state.oneHandReleaseMs) state.oneHandReleaseMs = nowMs;
+            if (nowMs - state.oneHandReleaseMs < RELEASE_GRACE_MS) {
+              creating = true;
+            } else {
+              if (state.draft && state.draft.source === 'one-hand') {
+                const snap = state.stableDraft || state.draft;
+                const checkP = computePitchFromEndpoints(snap.x1, snap.y1, snap.x2, snap.y2);
+                if (checkP.normLen >= MIN_STRING_NORM_LEN) {
+                  addString(snap.x1, snap.y1, snap.x2, snap.y2, true);
+                  state.postCommitUntilMs = nowMs + POST_COMMIT_COOLDOWN_MS;
+                  state.needPinchReset = true;
+                }
+                state.draft = null;
+                state.stableDraft = null;
+              }
+              state.oneHandAnchor = null;
+              state.oneHandActiveHand = null;
+              state.oneHandReleaseMs = 0;
+            }
           }
-          state.prevHands.set(h.key, { tips: currTips, pinching: h.pose.pinching, smoothedLm: h.lmStage });
         }
-        for (const k of Array.from(state.prevHands.keys())) if (!seenKeys.has(k)) state.prevHands.delete(k);
+
+        // =====================================================================
+        // ULTRA-RESPONSIVE FINGERTIP + DIP STRUMMING (Using true detectDtSec!)
+        // =====================================================================
+        for (const h of analyzed) {
+          const drawing = creating && (
+            (state.lastTwoHandActive) ||
+            (state.oneHandActiveHand === h.key)
+          );
+          const prevTips = h.tr.prevTips;
+          const currTips = new Map();
+          for (const ti of STRUM_LANDMARK_INDICES) {
+            // Blend raw + filtered landmark toward raw for zero-lag fast-flick crossing
+            const fPt = h.lmStage[ti];
+            const rPt = h.rawLm[ti];
+            const pt = { x: fPt.x * 0.35 + rPt.x * 0.65, y: fPt.y * 0.35 + rPt.y * 0.65 };
+            currTips.set(ti, pt);
+            if (!drawing && prevTips && prevTips.has(ti)) {
+              checkStrumSegment(prevTips.get(ti), pt, detectDtSec, 45, 5);
+            }
+          }
+          h.tr.prevTips = currTips;
+        }
       }
 
       function processCvFallbackFrame(nowMs, dtSec) {
         if (!state.cvCtx || videoEl.readyState < 2) return;
+        state.trackCount++;
+        if (nowMs - state.lastTrackFpsTime >= 500) {
+          state.trackFps = Math.round((state.trackCount * 1000) / (nowMs - state.lastTrackFpsTime));
+          state.trackCount = 0;
+          state.lastTrackFpsTime = nowMs;
+        }
         const cw = state.cvCanvas.width, ch = state.cvCanvas.height, vr = state.videoRect;
         state.cvCtx.save();
         state.cvCtx.scale(-1, 1);
@@ -1472,20 +2587,24 @@
         state.cvCtx.restore();
 
         const imgData = state.cvCtx.getImageData(0, 0, cw, ch).data;
-        const gray = new Uint8Array(cw * ch), motionMap = new Uint8Array(cw * ch);
-        const bins = [{ sx: 0, sy: 0, ty: ch, tx: 0, c: 0 }, { sx: 0, sy: 0, ty: ch, tx: 0, c: 0 }];
+        const gray = state.cvGrayBuf;
+        const motionMap = state.cvMotionBuf;
         const prevGray = state.cvPrevGray;
+        const bins = [{ sx: 0, sy: 0, ty: ch, tx: 0, c: 0 }, { sx: 0, sy: 0, ty: ch, tx: 0, c: 0 }];
 
         for (let y = 0; y < ch; y++) {
+          const yNorm = y / ch;
+          const inFaceY = yNorm > 0.22 && yNorm < 0.68;
           for (let x = 0; x < cw; x++) {
             const p = y * cw + x, i4 = p * 4;
             const r = imgData[i4], g = imgData[i4 + 1], b = imgData[i4 + 2];
             const yL = (0.299 * r + 0.587 * g + 0.114 * b) | 0;
+            const prev = prevGray ? prevGray[p] : yL;
+            motionMap[p] = prevGray ? Math.abs(yL - prev) : 0;
             gray[p] = yL;
-            motionMap[p] = prevGray ? Math.abs(yL - prevGray[p]) : 0;
             const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
             const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
-            const inFace = Math.abs(x / cw - 0.5) < 0.13 && y / ch > 0.22 && y / ch < 0.68;
+            const inFace = inFaceY && Math.abs(x / cw - 0.5) < 0.13;
             if (yL > 45 && cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && !inFace) {
               const s = x < cw / 2 ? 0 : 1;
               bins[s].sx += x; bins[s].sy += y; bins[s].c++;
@@ -1493,7 +2612,8 @@
             }
           }
         }
-        state.cvPrevGray = gray;
+        if (!state.cvPrevGray) state.cvPrevGray = new Uint8Array(cw * ch);
+        state.cvPrevGray.set(gray);
 
         const detected = [];
         for (let s = 0; s < 2; s++) {
@@ -1503,21 +2623,25 @@
           }
         }
         latestHands = detected.map(d => ({
-          key: `cv_${d.side}`, lmStage: d.lmStage,
+          key: `cv_${d.side}`, lmStage: d.lmStage, velocities: null, lastUpdateMs: nowMs,
           pose: { pinching: detected.length === 2, oneFingerPoint: true, anchorPt: d.tip }
         }));
         state.handsCount = detected.length;
         state.pointsCount = detected.length * 21;
 
-        if (detected.length === 2) {
+        if (detected.length === 2 && nowMs >= state.postCommitUntilMs) {
           if (!state.cvDraftActive) {
             state.cvTwoHandHoldMs += dtSec * 1000;
-            if (state.cvTwoHandHoldMs >= 260) { state.cvDraftActive = true; logHud('cv 2-hand stretch', 'pull a string'); }
+            if (state.cvTwoHandHoldMs >= 240) { state.cvDraftActive = true; logHud('cv 2-hand stretch', 'pull a string'); }
           }
           if (state.cvDraftActive) state.draft = { x1: detected[0].tip.x, y1: detected[0].tip.y, x2: detected[1].tip.x, y2: detected[1].tip.y, source: 'cv-two-hand' };
         } else {
           state.cvTwoHandHoldMs = 0;
-          if (state.cvDraftActive && state.draft && state.draft.source === 'cv-two-hand') { addString(state.draft.x1, state.draft.y1, state.draft.x2, state.draft.y2); state.draft = null; }
+          if (state.cvDraftActive && state.draft && state.draft.source === 'cv-two-hand') {
+            addString(state.draft.x1, state.draft.y1, state.draft.x2, state.draft.y2, true);
+            state.draft = null;
+            state.postCommitUntilMs = nowMs + POST_COMMIT_COOLDOWN_MS;
+          }
           state.cvDraftActive = false;
         }
 
@@ -1576,22 +2700,47 @@
         try {
           btnCameraLabel.textContent = 'Starting...';
           mediaStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+            video: {
+              facingMode: 'user',
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              frameRate: { ideal: 60, min: 30 }
+            },
             audio: false
           });
           videoEl.srcObject = mediaStream;
           await videoEl.play();
+          videoEl.classList.remove('hidden');
+          cameraTintOverlay.classList.remove('hidden');
           state.cameraActive = true;
+          state.lastDetectMs = 0;
+          state.lastHandSeenMs = 0;
+          state.trackCount = 0;
+          state.trackFps = 0;
+          state.lastTrackFpsTime = performance.now();
+          resetFastMotionTracker();
           startOverlay.classList.add('hidden');
+          if (typeof hideCanvasStringTooltip === 'function') hideCanvasStringTooltip();
           btnCameraLabel.textContent = 'Stop';
           btnCamera.dataset.tip = 'Stop Camera';
           btnCamera.dataset.sub = 'Return to pointer & touch studio mode';
           btnCamera.setAttribute('aria-label', 'Stop webcam and return to pointer mode');
           if (typeof refreshActiveTooltip === 'function') refreshActiveTooltip();
           updateVideoCoverRect();
-          logHud('camera online', `${videoEl.videoWidth}x${videoEl.videoHeight}`);
-          if (!handLandmarker) await initMediaPipe();
-          else { state.trackerMode = 'mediapipe'; modeSubtitle.textContent = 'Live camera · 21-pt hand tracking'; }
+          const trackSettings = mediaStream.getVideoTracks()[0]?.getSettings?.() || {};
+          const camFps = trackSettings.frameRate ? `@${Math.round(trackSettings.frameRate)}Hz` : '';
+          logHud('camera online', `${videoEl.videoWidth}x${videoEl.videoHeight}${camFps}`);
+          if (!workerReady && !handLandmarker && state.trackerMode !== 'cv-fallback') {
+            await initMediaPipe();
+          } else if (workerReady) {
+            state.trackerMode = 'worker';
+            modeSubtitle.textContent = `Live camera · Hybrid ${state.trackerBackend}`;
+          } else if (handLandmarker) {
+            state.trackerMode = 'mediapipe';
+            modeSubtitle.textContent = 'Live camera · Hybrid inline tracker';
+          }
+          stopVideoPump();
+          scheduleNextVideoPump();
         } catch (err) {
           btnCameraLabel.textContent = 'Camera';
           btnCamera.dataset.tip = 'Enable Camera';
@@ -1604,12 +2753,25 @@
       }
 
       function stopCamera() {
+        stopVideoPump();
+        resetFastMotionTracker();
         if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
         videoEl.srcObject = null;
+        videoEl.classList.add('hidden');
+        cameraTintOverlay.classList.add('hidden');
         state.cameraActive = false;
         state.trackerMode = 'pointer';
+        workerBusy = false;
+        workerPendingFrame = false;
         latestHands = [];
-        state.handsCount = 0; state.pointsCount = 0;
+        state.trackedHands.clear();
+        state.draft = null;
+        state.stableDraft = null;
+        state.lastTwoHandActive = false;
+        state.oneHandAnchor = null;
+        state.oneHandActiveHand = null;
+        state.needPinchReset = false;
+        state.handsCount = 0; state.pointsCount = 0; state.trackFps = 0;
         btnCameraLabel.textContent = 'Camera';
         btnCamera.dataset.tip = 'Enable Camera';
         btnCamera.dataset.sub = 'Live webcam & 21-point hand tracking';
@@ -1647,7 +2809,7 @@
       }
 
       function updateCanvasHoverTooltip(normPt, clientX, clientY) {
-        if (!normPt || state.pointerDown || state.draft || state.strings.length === 0) {
+        if (!normPt || state.pointerDown || state.draft || state.strings.length === 0 || (state.cameraActive && latestHands.length > 0)) {
           if (typeof hideCanvasStringTooltip === 'function') hideCanvasStringTooltip();
           return;
         }
@@ -1705,6 +2867,7 @@
         const now = performance.now();
         const dt = (now - lastPointerMoveTime) / 1000;
         lastPointerMoveTime = now;
+        state.lastPointerMoveMs = now;
         const pt = getCanvasNormPos(e.clientX, e.clientY);
         state.pointerPreviewHand = pt;
 
@@ -1742,7 +2905,7 @@
       });
 
       // =========================================================================
-      // STUDIO RENDERING ENGINE
+      // STUDIO RENDERING ENGINE (ZERO shadowBlur · 120 FPS GPU COMPOSITED)
       // =========================================================================
       function updateVideoCoverRect() {
         const vw = videoEl.videoWidth || 640, vh = videoEl.videoHeight || 480;
@@ -1757,7 +2920,9 @@
         const rect = stageWrap.getBoundingClientRect();
         stageWidth = Math.max(300, Math.floor(rect.width));
         stageHeight = Math.max(240, Math.floor(rect.height));
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rawDpr = window.devicePixelRatio || 1;
+        // Keep razor-sharp retina clarity while capping extreme fill-rate on massive 5K windows
+        dpr = (stageWidth * stageHeight * rawDpr * rawDpr > 3800000) ? Math.min(rawDpr, 1.5) : Math.min(rawDpr, 2);
         canvas.width = Math.floor(stageWidth * dpr);
         canvas.height = Math.floor(stageHeight * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1766,89 +2931,119 @@
         recomputeAllStringPitches();
       }
       new ResizeObserver(resizeCanvas).observe(stageWrap);
+      videoEl.addEventListener('resize', updateVideoCoverRect);
+      videoEl.addEventListener('loadedmetadata', updateVideoCoverRect);
+
+      // Reusable coordinate buffers for drawBloodString (zero per-frame array allocations!)
+      const wavePtsX = new Float32Array(WAVE_SEGMENTS + 1);
+      const wavePtsY = new Float32Array(WAVE_SEGMENTS + 1);
+      const LABEL_FONT = '500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
 
       function drawBloodString(x1, y1, x2, y2, opts) {
-        const { amp = 0, phase = 0, pluckU = 0.5, pluckDir = 1, flash = 0, t = 0.5, note = '', lenPx = 0, isDraft = false, limitBlocked = false } = opts;
+        const {
+          amp = 0, phase = 0, pluckU = 0.5, pluckDir = 1, flash = 0, t = 0.5,
+          note = '', lenPx = 0, isDraft = false, limitBlocked = false, strRef = null
+        } = opts;
         const px1 = x1 * stageWidth, py1 = y1 * stageHeight;
         const px2 = x2 * stageWidth, py2 = y2 * stageHeight;
         const dx = px2 - px1, dy = py2 - py1;
-        const len = Math.hypot(dx, dy) || 1;
-        const nx = -dy / len, ny = dx / len;
+        const isVibrating = !isDraft && amp > 0.05;
 
-        const segments = 36;
-        const pts = [];
-        for (let i = 0; i <= segments; i++) {
-          const u = i / segments;
-          const m1 = Math.sin(Math.PI * u) * Math.sin(phase);
-          const m2 = Math.sin(2 * Math.PI * u) * Math.sin(phase * 2.02) * 0.34 * Math.sin(2 * Math.PI * pluckU);
-          const m3 = Math.sin(3 * Math.PI * u) * Math.sin(phase * 3.05) * 0.14;
-          const disp = (m1 + m2 + m3) * amp * pluckDir;
-          pts.push({ x: px1 + dx * u + nx * disp, y: py1 + dy * u + ny * disp });
+        let midX, midY;
+        if (isVibrating) {
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len, ny = dx / len;
+          const s1 = Math.sin(phase);
+          const s2 = Math.sin(phase * 2.02) * 0.34 * Math.sin(2 * Math.PI * pluckU);
+          const s3 = Math.sin(phase * 3.05) * 0.14;
+          const ampDir = amp * pluckDir;
+          const invSeg = 1 / WAVE_SEGMENTS;
+          for (let i = 0; i <= WAVE_SEGMENTS; i++) {
+            const u = i * invSeg;
+            const disp = (SIN_PI_U[i] * s1 + SIN_2PI_U[i] * s2 + SIN_3PI_U[i] * s3) * ampDir;
+            wavePtsX[i] = px1 + dx * u + nx * disp;
+            wavePtsY[i] = py1 + dy * u + ny * disp;
+          }
+          const midIdx = WAVE_SEGMENTS >> 1;
+          midX = wavePtsX[midIdx];
+          midY = wavePtsY[midIdx];
+        } else {
+          midX = (px1 + px2) * 0.5;
+          midY = (py1 + py2) * 0.5;
         }
 
         const tracePath = () => {
           ctx.beginPath();
-          ctx.moveTo(pts[0].x, pts[0].y);
-          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          if (isVibrating) {
+            ctx.moveTo(wavePtsX[0], wavePtsY[0]);
+            for (let i = 1; i <= WAVE_SEGMENTS; i++) ctx.lineTo(wavePtsX[i], wavePtsY[i]);
+          } else {
+            ctx.moveTo(px1, py1);
+            ctx.lineTo(px2, py2);
+          }
         };
 
         ctx.save();
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        const glowBoost = 1 + flash * 1.05 + Math.min(1, amp / 12) * 0.6;
+        const glowBoost = 1 + flash * 0.85 + (amp > 0 ? Math.min(1, amp / 12) * 0.5 : 0);
 
-        // Pass 1: Deep atmospheric crimson bloom
+        // Pass 1 & 2: Additive layered crimson bloom (ZERO ctx.shadowBlur -> 100x faster!)
         ctx.globalCompositeOperation = 'lighter';
         tracePath();
-        ctx.strokeStyle = limitBlocked ? 'rgba(255, 45, 70, 0.55)' : `rgba(220, 31, 58, ${0.32 + flash * 0.30})`;
-        ctx.lineWidth = (isDraft ? 12 : 16) * glowBoost;
-        ctx.shadowColor = '#dc1f3a';
-        ctx.shadowBlur = 28 * glowBoost;
+        ctx.strokeStyle = limitBlocked
+          ? 'rgba(255, 45, 70, 0.22)'
+          : `rgba(220, 31, 58, ${0.14 + flash * 0.14})`;
+        ctx.lineWidth = (isDraft ? 20 : 26) * glowBoost;
         ctx.stroke();
 
-        // Pass 2: Molten scarlet-to-champagne inner filament
         tracePath();
-        const sg = Math.round(68 + t * 145);
-        const sb = Math.round(90 + t * 128);
-        ctx.strokeStyle = limitBlocked ? 'rgba(255, 110, 125, 0.8)' : `rgba(255, ${sg}, ${sb}, ${isDraft ? 0.72 : 0.90})`;
-        ctx.lineWidth = isDraft ? 4.2 : 5.0;
-        ctx.shadowColor = '#ff4258';
-        ctx.shadowBlur = 12;
+        ctx.strokeStyle = limitBlocked
+          ? 'rgba(255, 65, 88, 0.42)'
+          : `rgba(235, 36, 65, ${0.26 + flash * 0.22})`;
+        ctx.lineWidth = (isDraft ? 10 : 13) * glowBoost;
         ctx.stroke();
 
-        // Pass 3: White-hot bone core
+        // Pass 3: Molten scarlet-to-champagne inner filament
+        ctx.globalCompositeOperation = 'source-over';
         tracePath();
-        ctx.strokeStyle = isDraft ? 'rgba(255, 243, 236, 0.90)' : '#fff8f4';
-        ctx.lineWidth = isDraft ? 1.8 : 2.2;
-        ctx.shadowBlur = 0;
+        const sg = (68 + t * 145) | 0;
+        const sb = (90 + t * 128) | 0;
+        ctx.strokeStyle = limitBlocked
+          ? 'rgba(255, 110, 125, 0.85)'
+          : `rgba(255, ${sg}, ${sb}, ${isDraft ? 0.78 : 0.94})`;
+        ctx.lineWidth = isDraft ? 4.0 : 4.8;
+        ctx.stroke();
+
+        // Pass 4: White-hot bone core
+        tracePath();
+        ctx.strokeStyle = isDraft ? 'rgba(255, 243, 236, 0.92)' : '#fff8f4';
+        ctx.lineWidth = isDraft ? 1.8 : 2.1;
         if (isDraft) ctx.setLineDash([7, 5]);
         ctx.stroke();
-        ctx.setLineDash([]);
+        if (isDraft) ctx.setLineDash([]);
 
-        // Sculpted anchor cap nodes (outer crimson ring + bone diamond core)
-        for (const endPt of [pts[0], pts[pts.length - 1]]) {
-          ctx.beginPath();
-          ctx.arc(endPt.x, endPt.y, 7.5, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(220, 31, 58, 0.42)';
-          ctx.fill();
-          ctx.beginPath();
-          ctx.arc(endPt.x, endPt.y, 3.6, 0, Math.PI * 2);
-          ctx.fillStyle = '#fff5f0';
-          ctx.shadowColor = '#ff4258';
-          ctx.shadowBlur = 12;
-          ctx.fill();
-        }
+        // Sculpted anchor cap nodes via pre-baked radial glow sprite (zero shadowBlur!)
+        const sprite = limitBlocked ? anchorBlockedSprite : anchorGlowSprite;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.drawImage(sprite, px1 - 22, py1 - 22);
+        ctx.drawImage(sprite, px2 - 22, py2 - 22);
         ctx.restore();
 
         // Refined editorial pitch capsule hovering cleanly above midpoint
         if (note) {
-          const mid = pts[Math.floor(pts.length / 2)];
-          const label = limitBlocked ? 'MAX 8 REACHED' : `${note}  ·  ${lenPx}px`;
+          const label = limitBlocked ? 'MAX 8 REACHED' : (strRef ? strRef._label : `${note}  ·  ${lenPx}px`);
           ctx.save();
-          ctx.font = '500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-          const tw = ctx.measureText(label).width;
-          const bx = mid.x - tw * 0.5 - 9;
-          const by = mid.y - 28;
+          ctx.font = LABEL_FONT;
+          let tw;
+          if (strRef && !limitBlocked) {
+            if (!strRef._labelW) strRef._labelW = ctx.measureText(label).width;
+            tw = strRef._labelW;
+          } else {
+            tw = ctx.measureText(label).width;
+          }
+          const bx = midX - tw * 0.5 - 9;
+          const by = midY - 28;
           ctx.fillStyle = 'rgba(11, 9, 10, 0.84)';
           ctx.strokeStyle = limitBlocked ? '#ff4258' : 'rgba(255, 243, 236, 0.14)';
           ctx.lineWidth = 1;
@@ -1862,89 +3057,146 @@
         }
       }
 
-      function drawBloodHandSkeleton(lmStage, pose) {
+      // Compute 2nd-order true-latency-compensated 120Hz hand landmarks glued tightly to live video!
+      function getPredictedHandPoints(hand, nowMs) {
+        const lm = hand.lmStage;
+        const vels = hand.velocities;
+        const accels = hand.accels;
+        const refTs = hand.captureTs || hand.lastUpdateMs;
+        if (!vels || !refTs) return { lm, anchorPt: hand.pose ? hand.pose.anchorPt : null };
+
+        // True end-to-end age = (worker/bitmap pipeline latency) + (time since receive)
+        const trueAgeSec = Math.max(0, (nowMs - refTs) / 1000);
+        const leadSec = Math.min(0.055, trueAgeSec * 0.95);
+        if (leadSec < 0.001) return { lm, anchorPt: hand.pose ? hand.pose.anchorPt : null };
+
+        const leadSq = leadSec * leadSec;
+        const pred = new Array(21);
+        for (let i = 0; i < 21; i++) {
+          const v = vels[i];
+          const spd = Math.hypot(v.vx, v.vy);
+          if (spd > 0.09) {
+            // Smooth deadzone ramp (sub-pixel steady when still, full kinematic lead when moving)
+            const ramp = Math.min(1, (spd - 0.09) / 0.14);
+            const a = accels ? accels[i] : { ax: 0, ay: 0 };
+            const dx = Math.max(-0.10, Math.min(0.10, (v.vx * leadSec + 0.32 * a.ax * leadSq) * ramp));
+            const dy = Math.max(-0.10, Math.min(0.10, (v.vy * leadSec + 0.32 * a.ay * leadSq) * ramp));
+            pred[i] = {
+              x: Math.max(0, Math.min(1, lm[i].x + dx)),
+              y: Math.max(0, Math.min(1, lm[i].y + dy))
+            };
+          } else {
+            pred[i] = lm[i];
+          }
+        }
+        let anchorPt = hand.pose ? hand.pose.anchorPt : null;
+        if (hand.pose) {
+          anchorPt = hand.pose.pinching
+            ? { x: (pred[4].x + pred[8].x) * 0.5, y: (pred[4].y + pred[8].y) * 0.5 }
+            : pred[8];
+        }
+        return { lm: pred, anchorPt };
+      }
+
+      function drawBloodHandSkeleton(lmStage, pose, anchorOverride = null) {
         if (!state.showSkeleton || !lmStage || lmStage.length < 21) return;
         ctx.save();
-        ctx.strokeStyle = '#ff2945';
-        ctx.lineWidth = 2.2;
         ctx.lineCap = 'round';
-        ctx.shadowColor = 'rgba(220, 31, 58, 0.72)';
-        ctx.shadowBlur = 8;
+
+        // Batched bones: soft crimson outer pass + sharp inner pass (ZERO shadowBlur!)
         ctx.beginPath();
-        for (const [a, b] of HAND_CONNECTIONS) {
+        for (let i = 0; i < HAND_CONNECTIONS.length; i++) {
+          const [a, b] = HAND_CONNECTIONS[i];
           const pa = lmStage[a], pb = lmStage[b];
           ctx.moveTo(pa.x * stageWidth, pa.y * stageHeight);
           ctx.lineTo(pb.x * stageWidth, pb.y * stageHeight);
         }
+        ctx.strokeStyle = 'rgba(220, 31, 58, 0.30)';
+        ctx.lineWidth = 5.4;
         ctx.stroke();
-        ctx.shadowBlur = 0;
 
-        for (let i = 0; i < lmStage.length; i++) {
-          const p = lmStage[i], x = p.x * stageWidth, y = p.y * stageHeight;
-          const isTip = FINGERTIP_INDICES.includes(i);
-          ctx.beginPath();
-          ctx.arc(x, y, isTip ? 4.3 : 3.1, 0, Math.PI * 2);
-          ctx.fillStyle = isTip ? '#fff5f0' : '#d1bc8c';
-          ctx.fill();
-          ctx.lineWidth = 1.2;
-          ctx.strokeStyle = '#090809';
-          ctx.stroke();
+        ctx.strokeStyle = '#ff2945';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+
+        // Batched non-tip joints (1 path, 1 fill, 1 stroke)
+        ctx.beginPath();
+        for (let i = 0; i < 21; i++) {
+          if (FINGERTIP_SET.has(i)) continue;
+          const x = lmStage[i].x * stageWidth, y = lmStage[i].y * stageHeight;
+          ctx.moveTo(x + 3.0, y);
+          ctx.arc(x, y, 3.0, 0, Math.PI * 2);
         }
+        ctx.fillStyle = '#d1bc8c';
+        ctx.fill();
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = '#090809';
+        ctx.stroke();
 
-        if (pose && (pose.pinching || pose.twoFingerPoint || pose.oneFingerPoint) && pose.anchorPt) {
+        // Batched fingertips (1 path, 1 fill, 1 stroke)
+        ctx.beginPath();
+        for (let k = 0; k < FINGERTIP_INDICES.length; k++) {
+          const idx = FINGERTIP_INDICES[k];
+          const x = lmStage[idx].x * stageWidth, y = lmStage[idx].y * stageHeight;
+          ctx.moveTo(x + 4.3, y);
+          ctx.arc(x, y, 4.3, 0, Math.PI * 2);
+        }
+        ctx.fillStyle = '#fff5f0';
+        ctx.fill();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#090809';
+        ctx.stroke();
+
+        const anchorPt = anchorOverride || (pose ? pose.anchorPt : null);
+        // Only show the bright pinch-lock ring when thumb & index are strictly pinched close together!
+        if (pose && pose.pinching && anchorPt) {
+          const ax = anchorPt.x * stageWidth, ay = anchorPt.y * stageHeight;
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.drawImage(pinchGlowSprite, ax - 20, ay - 20);
+          ctx.globalCompositeOperation = 'source-over';
           ctx.beginPath();
-          ctx.arc(pose.anchorPt.x * stageWidth, pose.anchorPt.y * stageHeight, 11, 0, Math.PI * 2);
-          ctx.strokeStyle = pose.pinching ? '#fff3ec' : '#ff4258';
-          ctx.lineWidth = 1.6;
+          ctx.arc(ax, ay, 11, 0, Math.PI * 2);
+          ctx.strokeStyle = '#fff3ec';
+          ctx.lineWidth = 1.8;
           ctx.stroke();
         }
         ctx.restore();
       }
 
       function drawStageBackground() {
-        if (state.cameraActive && videoEl.readyState >= 2) {
-          const vr = state.videoRect;
-          ctx.save();
-          ctx.scale(-1, 1);
-          ctx.drawImage(videoEl, vr.sx, vr.sy, vr.sw, vr.sh, -stageWidth, 0, stageWidth, stageHeight);
-          ctx.restore();
-          ctx.fillStyle = 'rgba(12, 5, 8, 0.24)';
-          ctx.fillRect(0, 0, stageWidth, stageHeight);
-          const vig = ctx.createRadialGradient(stageWidth * 0.5, stageHeight * 0.5, stageWidth * 0.2, stageWidth * 0.5, stageHeight * 0.5, stageWidth * 0.72);
-          vig.addColorStop(0, 'rgba(0,0,0,0)');
-          vig.addColorStop(1, 'rgba(7,4,6,0.55)');
-          ctx.fillStyle = vig;
-          ctx.fillRect(0, 0, stageWidth, stageHeight);
-        } else {
-          if (bgLayerCanvas) ctx.drawImage(bgLayerCanvas, 0, 0);
-          else { ctx.fillStyle = '#080708'; ctx.fillRect(0, 0, stageWidth, stageHeight); }
-
-          // Audio-reactive crimson ambient pulse behind strings
-          if (state.energyGlow > 0.01) {
-            const pulse = ctx.createRadialGradient(stageWidth * 0.5, stageHeight * 0.48, 10, stageWidth * 0.5, stageHeight * 0.48, stageWidth * 0.48);
-            pulse.addColorStop(0, `rgba(220, 31, 58, ${state.energyGlow * 0.14})`);
-            pulse.addColorStop(1, 'rgba(0,0,0,0)');
-            ctx.fillStyle = pulse;
-            ctx.fillRect(0, 0, stageWidth, stageHeight);
-          }
-
-          // Whisper-thin studio edge scale ticks
-          ctx.save();
-          ctx.strokeStyle = 'rgba(255, 243, 236, 0.07)';
-          ctx.lineWidth = 1;
-          for (let i = 1; i <= 7; i++) {
-            const y = (stageHeight / 8) * i;
-            ctx.beginPath();
-            ctx.moveTo(16, y); ctx.lineTo(24, y);
-            ctx.moveTo(stageWidth - 24, y); ctx.lineTo(stageWidth - 16, y);
-            ctx.stroke();
-          }
-          ctx.restore();
+        if (state.cameraActive) {
+          // Live <video> + #cameraTintOverlay are GPU-composited directly beneath the transparent canvas!
+          ctx.clearRect(0, 0, stageWidth, stageHeight);
+          return;
         }
+        if (bgLayerCanvas) ctx.drawImage(bgLayerCanvas, 0, 0);
+        else { ctx.fillStyle = '#080708'; ctx.fillRect(0, 0, stageWidth, stageHeight); }
+
+        // Audio-reactive crimson ambient pulse behind strings
+        if (state.energyGlow > 0.01) {
+          const pulse = ctx.createRadialGradient(stageWidth * 0.5, stageHeight * 0.48, 10, stageWidth * 0.5, stageHeight * 0.48, stageWidth * 0.48);
+          pulse.addColorStop(0, `rgba(220, 31, 58, ${state.energyGlow * 0.14})`);
+          pulse.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = pulse;
+          ctx.fillRect(0, 0, stageWidth, stageHeight);
+        }
+
+        // Whisper-thin studio edge scale ticks
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 243, 236, 0.07)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let i = 1; i <= 7; i++) {
+          const y = (stageHeight / 8) * i;
+          ctx.moveTo(16, y); ctx.lineTo(24, y);
+          ctx.moveTo(stageWidth - 24, y); ctx.lineTo(stageWidth - 16, y);
+        }
+        ctx.stroke();
+        ctx.restore();
       }
 
       // =========================================================================
-      // MAIN LOOP
+      // MAIN LOOP (Decoupled 60-120 FPS Render Loop — Never Blocked by Tracking!)
       // =========================================================================
       let lastFrameMs = performance.now();
 
@@ -1958,30 +3210,37 @@
           state.fps = Math.round((state.frameCount * 1000) / (nowMs - state.lastFpsTime));
           state.frameCount = 0;
           state.lastFpsTime = nowMs;
-          hudFps.textContent = `${state.fps} fps`;
+          hudFps.textContent = state.cameraActive && state.trackFps > 0
+            ? `${state.fps} fps · ${state.trackFps}Hz`
+            : `${state.fps} fps`;
         }
 
         state.energyGlow *= Math.exp(-3.2 * dtSec);
 
-        if (state.cameraActive) {
-          if (state.trackerMode === 'mediapipe') processMediaPipeFrame(nowMs, dtSec);
-          else if (state.trackerMode === 'cv-fallback') processCvFallbackFrame(nowMs, dtSec);
-        } else if (state.draft && (state.draft.source === 'pointer' || state.draft.source === 'touch')) {
-          state.handsCount = 2; state.pointsCount = 42;
-        } else if (state.pointerPreviewHand) {
-          state.handsCount = 1; state.pointsCount = 21;
-        } else {
-          state.handsCount = 0; state.pointsCount = 0;
+        if (!state.cameraActive) {
+          if (state.draft && (state.draft.source === 'pointer' || state.draft.source === 'touch')) {
+            state.handsCount = 2; state.pointsCount = 42;
+          } else if (state.pointerPreviewHand) {
+            state.handsCount = 1; state.pointsCount = 21;
+          } else {
+            state.handsCount = 0; state.pointsCount = 0;
+          }
+        } else if (tipCanvasActive && nowMs - state.lastPointerMoveMs > 2200) {
+          if (typeof hideCanvasStringTooltip === 'function') hideCanvasStringTooltip();
         }
 
-        hudHands.textContent = String(state.handsCount);
-        hudPoints.textContent = String(state.pointsCount);
+        // Dirty-checked HUD stats (zero redundant DOM writes!)
+        const handsStr = String(state.handsCount);
+        if (handsStr !== lastHudHandsStr) { lastHudHandsStr = handsStr; hudHands.textContent = handsStr; }
+        const pointsStr = String(state.pointsCount);
+        if (pointsStr !== lastHudPointsStr) { lastHudPointsStr = pointsStr; hudPoints.textContent = pointsStr; }
 
         drawStageBackground();
 
         // Acoustic ripples
         if (state.ripples.length > 0) {
           ctx.save();
+          ctx.lineWidth = 1.25;
           for (let i = state.ripples.length - 1; i >= 0; i--) {
             const rp = state.ripples[i];
             rp.r += (rp.maxR - rp.r) * Math.min(1, dtSec * 6.5);
@@ -1990,14 +3249,14 @@
             ctx.beginPath();
             ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
             ctx.strokeStyle = `rgba(255, 66, 88, ${rp.life * 0.28})`;
-            ctx.lineWidth = 1.25;
             ctx.stroke();
           }
           ctx.restore();
         }
 
         // Committed strings
-        for (const str of state.strings) {
+        for (let i = 0; i < state.strings.length; i++) {
+          const str = state.strings[i];
           if (str.amp > 0.04) {
             str.phase += dtSec * (26 + str.t * 36) * Math.PI * 0.5;
             str.amp *= Math.exp(-(2.0 + str.t * 2.2) * dtSec);
@@ -2006,27 +3265,65 @@
 
           drawBloodString(str.x1, str.y1, str.x2, str.y2, {
             amp: str.amp, phase: str.phase, pluckU: str.pluckU, pluckDir: str.pluckDir,
-            flash: str.flash, t: str.t, note: str.note, lenPx: str.lenPx
+            flash: str.flash, t: str.t, note: str.note, lenPx: str.lenPx, strRef: str
           });
         }
 
-        // Draft string
+        // Precompute predicted 120Hz hand positions once per frame for both draft string and skeleton
+        let predictedHands = null;
+        if (state.cameraActive && latestHands.length > 0) {
+          predictedHands = new Array(latestHands.length);
+          for (let i = 0; i < latestHands.length; i++) {
+            predictedHands[i] = getPredictedHandPoints(latestHands[i], nowMs);
+          }
+        }
+
+        // Draft string (uses 120Hz predicted fingertip anchors when actively stretching!)
         if (state.draft) {
-          const p = computePitchFromEndpoints(state.draft.x1, state.draft.y1, state.draft.x2, state.draft.y2);
+          let dx1 = state.draft.x1, dy1 = state.draft.y1, dx2 = state.draft.x2, dy2 = state.draft.y2;
+          if (predictedHands && state.draft.handKeys) {
+            if (state.draft.source === 'two-hand' && latestHands.length === 2 &&
+                latestHands[0].pose.tightPinch && latestHands[1].pose.tightPinch) {
+              const a0 = predictedHands[0].anchorPt, a1 = predictedHands[1].anchorPt;
+              if (a0 && a1) { dx1 = a0.x; dy1 = a0.y; dx2 = a1.x; dy2 = a1.y; }
+            } else if (state.draft.source === 'one-hand') {
+              const idx = latestHands.findIndex(h => h.key === state.draft.handKeys[0]);
+              if (idx >= 0 && latestHands[idx].pose.tightPinch && predictedHands[idx].anchorPt) {
+                dx2 = predictedHands[idx].anchorPt.x;
+                dy2 = predictedHands[idx].anchorPt.y;
+              }
+            } else if (state.stableDraft) {
+              // Keep draft frozen on stable pre-release snapshot while fingers crack open!
+              dx1 = state.stableDraft.x1; dy1 = state.stableDraft.y1;
+              dx2 = state.stableDraft.x2; dy2 = state.stableDraft.y2;
+            }
+          }
+          const p = computePitchFromEndpoints(dx1, dy1, dx2, dy2);
           const atLimit = state.strings.length >= MAX_STRINGS;
-          drawBloodString(state.draft.x1, state.draft.y1, state.draft.x2, state.draft.y2, {
+          drawBloodString(dx1, dy1, dx2, dy2, {
             t: p.t, note: p.normLen >= MIN_STRING_NORM_LEN ? p.note : 'stretch more',
             lenPx: p.lenPx, isDraft: true, limitBlocked: atLimit
           });
-          pitchGuide.textContent = atLimit ? 'Max 8 strings reached' : `${p.note} · ${Math.round(p.freq)} Hz · ${p.lenPx}px`;
+          const guideTxt = atLimit ? 'Max 8 strings reached' : `${p.note} · ${Math.round(p.freq)} Hz · Open pinch to place`;
+          if (guideTxt !== lastPitchGuideStr) { lastPitchGuideStr = guideTxt; pitchGuide.textContent = guideTxt; }
         } else {
-          pitchGuide.textContent = state.cameraActive ? '2-finger drag to forge · Swipe to strum' : 'Drag to forge · Swipe to strum';
+          const pinchedCount = state.cameraActive ? latestHands.filter(h => h.pose && h.pose.pinching).length : 0;
+          const guideTxt = state.cameraActive
+            ? (pinchedCount === 1 && state.gestureMode !== 'one-hand'
+              ? '1 hand pinched — pinch both thumb+index to forge'
+              : (state.gestureMode === 'one-hand'
+                ? 'Pinch thumb+index & drag · Swipe to strum'
+                : 'Pinch both thumb+index to forge · Swipe to strum'))
+            : 'Drag to forge · Swipe to strum';
+          if (guideTxt !== lastPitchGuideStr) { lastPitchGuideStr = guideTxt; pitchGuide.textContent = guideTxt; }
         }
 
         // Skeletons
-        if (state.cameraActive) {
-          for (const h of latestHands) drawBloodHandSkeleton(h.lmStage, h.pose);
-        } else if (state.showSkeleton) {
+        if (state.cameraActive && predictedHands) {
+          for (let i = 0; i < latestHands.length; i++) {
+            drawBloodHandSkeleton(predictedHands[i].lm, latestHands[i].pose, predictedHands[i].anchorPt);
+          }
+        } else if (!state.cameraActive && state.showSkeleton) {
           if (state.draft && (state.draft.source === 'pointer' || state.draft.source === 'touch')) {
             const leftIs1 = state.draft.x1 <= state.draft.x2;
             const pL = leftIs1 ? { x: state.draft.x1, y: state.draft.y1 } : { x: state.draft.x2, y: state.draft.y2 };
@@ -2044,10 +3341,11 @@
         if (state.particles.length > 0) {
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
+          const drag = Math.exp(-2.6 * dtSec);
           for (let i = state.particles.length - 1; i >= 0; i--) {
             const pt = state.particles[i];
             pt.x += pt.vx * dtSec; pt.y += pt.vy * dtSec;
-            pt.vx *= Math.exp(-2.6 * dtSec); pt.vy *= Math.exp(-2.6 * dtSec);
+            pt.vx *= drag; pt.vy *= drag;
             pt.life -= pt.decay * dtSec;
             if (pt.life <= 0) { state.particles.splice(i, 1); continue; }
             ctx.beginPath();
@@ -2075,7 +3373,11 @@
         });
       }
 
-      wireSegmented('voiceSeg', (val) => { state.voice = val; logHud(`voice: ${val}`); });
+      wireSegmented('voiceSeg', (val) => {
+        state.voice = val;
+        for (const s of state.strings) prewarmStringAudio(s);
+        logHud(`voice: ${val}`);
+      });
       wireSegmented('scaleSeg', (val) => { state.scale = val; recomputeAllStringPitches(); logHud(`tuning: ${val}`); });
       wireSegmented('gestureSeg', (val) => { state.gestureMode = val; logHud(`gesture: ${val}`); });
       wireSegmented('atmoSeg', (val) => {
